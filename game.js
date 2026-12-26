@@ -1,0 +1,412 @@
+import { Street, THREE, SNOWMAN_Z, HAND_Z } from './scene.js';
+import { Tracker } from './tracker.js';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const ROUND = 60, STAND = 2.6, EYE = 1.5;     // seconds; metres from the glass; eye height
+const SWAT_REACH = 0.32, SWAT_DEPTH = 1.1;    // forgiving on purpose: fast hands blur
+const DELAYS = [0, 100, 180, 260, 340];       // ms the TV picture may lag behind the phone
+const HEAD_R = 0.25, CHEST_R = 0.27;
+
+const street = new Street($('view'));
+const tracker = new Tracker($('video'));
+const eye = { x: 0, y: EYE, z: STAND };
+const chest = { x: 0, y: EYE - 0.38 };
+const hands = [0, 1].map(() => ({ x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0, on: false }));
+const finger = { x: 0.35, y: 1.2, vx: 0, vy: 0, t: 0, down: false };
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let phase = 'intro', input = 'none', balls = [], held = 0, last = performance.now(), slow = 0;
+let round, man, tv = false, lag = 0, toolsUntil = 0;
+
+// ---------- sound ----------
+let audio;
+function unlockSound() {
+  try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { audio = null; }
+}
+function noise(freq, length, volume, slide = 1) {
+  if (!audio || audio.state !== 'running') return;
+  const t = audio.currentTime, n = Math.floor(audio.sampleRate * length);
+  const buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2;
+  const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+  src.buffer = buf; f.type = 'bandpass'; f.Q.value = 0.8;
+  f.frequency.setValueAtTime(freq, t);
+  f.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
+  g.gain.value = volume;
+  src.connect(f).connect(g).connect(audio.destination);
+  src.start();
+}
+function note(freq, length, at = 0) {
+  if (!audio || audio.state !== 'running') return;
+  const t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain();
+  o.type = 'triangle'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.25, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination);
+  o.start(t); o.stop(t + length);
+}
+
+// ---------- screens ----------
+function show(name) {
+  phase = name;
+  for (const id of ['intro', 'loading', 'setup', 'problem', 'results']) $(id).hidden = id !== name;
+  $('hud').hidden = name !== 'play';
+  $('cam').classList.toggle('away', name !== 'setup');
+  toolsUntil = 0;
+  held = 0;
+}
+let callTimer;
+function call(text, ms = 700) {
+  $('call').textContent = text;
+  $('call').classList.add('on');
+  clearTimeout(callTimer);
+  callTimer = setTimeout(() => $('call').classList.remove('on'), ms);
+}
+function problem(title, text) { $('ptitle').textContent = title; $('ptext').textContent = text; show('problem'); }
+
+function setLag(ms) { lag = ms / 1000; $('delay').textContent = `TV delay ${ms} ms`; }
+
+async function startCamera(onTv) {
+  unlockSound();
+  tv = onTv;
+  document.body.classList.toggle('tv', tv);
+  setLag(tv ? 180 : 0);
+  // Hides Safari's bars where the phone allows it.
+  try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch { /* not offered */ }
+  const starters = ['start', 'startphone', 'retry'].map($);
+  starters.forEach(b => { b.disabled = true; });
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new DOMException('', 'NotAllowedError');
+    if (!tracker.stream?.active) await tracker.openCamera();
+  } catch (e) {
+    console.warn('camera', e.name, e.message);
+    if (e.name === 'NotFoundError' && !/iPhone|iPad/.test(navigator.userAgent)) problem('No camera found', 'This device does not seem to have a camera I can use.');
+    else if (e.name === 'NotReadableError') problem('The camera is busy', 'Close any other app or call that is using it, then try again.');
+    else problem('The camera is blocked here', 'Open this page in Safari, tap the page button in the address bar, open Website Settings and set Camera to Allow. Then try again.');
+    return;
+  } finally { starters.forEach(b => { b.disabled = false; }); }
+  input = 'camera';
+  show('loading');
+  try {
+    await tracker.load(p => {
+      document.querySelector('#bar i').style.width = `${p * 100}%`;
+      if (p > 0.98) $('loadtext').textContent = 'Warming up';
+    });
+  } catch (e) {
+    console.error('tracking', e);
+    problem('Tracking did not load', `Check your connection and try again. Detail: ${String(e?.message || e).slice(0, 160)}`);
+    return;
+  }
+  keepAwake();
+  show('setup');
+}
+async function keepAwake() { try { await navigator.wakeLock?.request('screen'); } catch { /* not allowed here */ } }
+
+function startTouch() { unlockSound(); input = 'touch'; tv = false; document.body.classList.remove('tv'); setLag(0); startRound(); }
+
+function startRound() {
+  balls.forEach(b => street.remove(b.mesh));
+  balls = [];
+  round = { left: ROUND, ready: 3.2, score: 0, dodged: 0, swatted: 0, returned: 0, hit: 0, beep: 4 };
+  man = { x: 0, to: 0, wait: 0.8, wind: 0, shake: 0, follow: 0 };
+  $('score').textContent = '0';
+  $('clock').textContent = ROUND;
+  show('play');
+}
+
+function endRound() {
+  const r = round;
+  $('rtitle').textContent = `${r.score} points`;
+  $('rtext').textContent = `You dodged ${r.dodged}, swatted ${r.swatted} and hit the snowman ${r.returned} ${r.returned === 1 ? 'time' : 'times'}. He got you ${r.hit} ${r.hit === 1 ? 'time' : 'times'}.`;
+  $('rstats').textContent = input === 'camera'
+    ? `Tracking: ${Math.round(tracker.rate)} times a second, ${Math.round(tracker.cost)} ms each (${tracker.mode}). Allowed for ${Math.round(lag * 1000)} ms of TV delay.` : 'Played with a finger, no tracking.';
+  $('again').hidden = input !== 'camera';
+  show('results');
+  [523, 659, 784].forEach((f, i) => note(f, 0.4, i * 0.12));
+}
+
+// ---------- reading the player ----------
+function follow(dt, now) {
+  let tx = 0, ty = EYE, tz = STAND;
+  if (input === 'camera') {
+    tracker.poll(now);
+    const z = tracker.zero;
+    if (!z) return;
+    const seen = tracker.visible(now);
+    if (seen) {
+      tx = tracker.head.x - z.x; ty = EYE + tracker.head.y - z.y;
+      tz = STAND * z.scale / tracker.scale;
+      chest.x = tracker.chest.x - z.x; chest.y = EYE + tracker.chest.y - z.y;
+    } else { tx = eye.x; ty = eye.y; tz = eye.z; }
+    hands.forEach((h, i) => {
+      const s = tracker.hands[i];
+      h.on = seen && now - s.seen < 300;
+      // Look slightly ahead to hide some of the camera's delay, and a little of the TV's.
+      const ahead = 0.035 + Math.min(0.06, lag * 0.3);
+      const gx = s.p.x - z.x + s.vx * ahead, gy = EYE + s.p.y - z.y + s.vy * ahead;
+      h.px = h.x; h.py = h.y;
+      const k = 1 - Math.exp(-dt * 38);
+      h.x += (gx - h.x) * k; h.y += (gy - h.y) * k;
+      h.vx = s.vx; h.vy = s.vy;
+    });
+  } else if (input === 'touch') {
+    tx = finger.x * 0.45;
+    chest.x = tx; chest.y = EYE - 0.38;
+    if (now - finger.t > 80) finger.vx = finger.vy = 0;
+    const h = hands[1];
+    h.px = h.x; h.py = h.y; h.x = finger.x; h.y = finger.y; h.vx = finger.vx; h.vy = finger.vy; h.on = true;
+    hands[0].on = false;
+  } else if (!calm) {
+    tx = Math.sin(now / 2300) * 0.45; ty = EYE + Math.sin(now / 3100) * 0.1;
+  }
+  const k = 1 - Math.exp(-dt * 24);
+  eye.x += (clamp(tx, -2, 2) - eye.x) * k;
+  eye.y += (clamp(ty, 0.45, 2.3) - eye.y) * k;
+  eye.z += (clamp(tz, 1.2, 4.2) - eye.z) * k;
+}
+
+function drawHands() {
+  hands.forEach((h, i) => {
+    const m = street.hands[i];
+    m.visible = h.on && (phase === 'play' || phase === 'results');
+    m.position.set(h.x, h.y, HAND_Z);
+    m.rotation.z = clamp(-h.vx * 0.12, -0.7, 0.7);
+  });
+}
+
+function setupStep(dt, now) {
+  const c = $('dots'), v = tracker.video;
+  if (v.videoWidth && c.width !== v.videoWidth) c.width = v.videoWidth;
+  if (v.videoHeight && c.height !== v.videoHeight) c.height = v.videoHeight;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  const seen = tracker.visible(now), both = tracker.handsVisible(now) === 2;
+  if (seen && tracker.marks) {
+    for (const [list, color, r] of [[[0, 11, 12, 13, 14], '#ffd27a', 7], [[19, 20], '#ff5a66', 15]]) {
+      g.fillStyle = color;
+      for (const i of list) {
+        const m = tracker.marks[i];
+        if (i > 12 && (m.visibility ?? 1) < 0.35) continue;
+        g.beginPath(); g.arc(m.x * c.width, m.y * c.height, r, 0, 7); g.fill();
+      }
+    }
+  }
+  // Shoulders wider than 45% of the picture means too close to swing.
+  const close = seen && tracker.scale * 0.36 > v.videoWidth * 0.45;
+  const far = seen && tracker.scale * 0.36 < v.videoWidth * 0.05;
+  const good = seen && both && !close && !far;
+  held = good ? held + dt : Math.max(0, held - dt * 2);
+  $('setuptext').textContent = !seen ? 'Step back until I can see you' : close ? 'A little further back' : far ? 'Come a little closer' : !both ? 'Hold up both hands' : 'Got you. Hold still';
+  $('setupsub').textContent = good ? 'This spot becomes the middle.' : 'Your head, shoulders and hands should fit in the picture.';
+  if (held > 1.4) { tracker.center(); hands.forEach(h => { h.x = 0; h.y = 1; }); startRound(); }
+}
+
+// ---------- the fight ----------
+function throwBall() {
+  const mesh = street.newBall(), from = new THREE.Vector3();
+  street.man.held.getWorldPosition(from);
+  const side = Math.random() < 0.5 ? -1 : 1, pick = Math.random();
+  const aim = pick < 0.55 ? [eye.x, eye.y] : pick < 0.8 ? [chest.x + side * 0.2, chest.y + 0.12] : [chest.x, chest.y];
+  const time = 1.55 - 0.5 * (1 - round.left / ROUND);
+  // Never aimed low, so ducking always works, even if he throws while you are crouched.
+  const to = new THREE.Vector3(aim[0], Math.max(aim[1], EYE - 0.2), eye.z - 0.5);
+  mesh.position.copy(from);
+  balls.push({ mesh, from, to, t: 0, time, arc: 0.45 + Math.random() * 0.3, state: 'in' });
+  noise(700, 0.25, 0.35, 2.4);
+}
+
+function place(b, t, out) { // where an incoming ball is, t running from 0 to 1
+  out.lerpVectors(b.from, b.to, t);
+  out.y += 6.75 * t * (1 - t) ** 2 * b.arc; // peaks early, so it is level by the time you can swat it
+  return out;
+}
+function onScreen(p) { // where the ball appears to be, measured at the mittens' distance
+  const k = (eye.z - HAND_Z) / Math.max(0.2, eye.z - p.z);
+  return [eye.x + (p.x - eye.x) * k, eye.y + (p.y - eye.y) * k];
+}
+function gap(px, py, h) { // distance to the path the hand swept since the last frame
+  const dx = h.x - h.px, dy = h.y - h.py, l = dx * dx + dy * dy;
+  const t = l ? clamp(((px - h.px) * dx + (py - h.py) * dy) / l, 0, 1) : 1;
+  return Math.hypot(px - h.px - dx * t, py - h.py - dy * t);
+}
+function points(n) { round.score += n; $('score').textContent = round.score; }
+
+const shown = new THREE.Vector3();
+function moveBalls(dt) {
+  for (const b of balls) {
+    const p = b.mesh.position;
+    if (b.state === 'in') {
+      b.t += dt / b.time;
+      place(b, Math.min(1, b.t), p);
+      if (b.t >= 1) b.mesh.visible = false;
+      // The player reacts to the picture on the TV, so judge them against the ball they can see.
+      const late = b.t - lag / b.time;
+      place(b, clamp(late, 0, 1), shown);
+      b.mesh.rotation.x += dt * 8;
+      if (b.t < 1 && Math.random() < dt * 25) street.puff(p, 1, 0.2, 0.03);
+      if (Math.abs(shown.z - HAND_Z) < SWAT_DEPTH) {
+        const [sx, sy] = onScreen(shown);
+        const h = hands.find(h => h.on && gap(sx, sy, h) < SWAT_REACH);
+        if (h) { b.mesh.visible = true; p.copy(shown); swat(b, h); continue; }
+      }
+      if (late >= 1) {
+        const hit = Math.hypot(p.x - eye.x, p.y - eye.y) < HEAD_R || Math.hypot(p.x - chest.x, p.y - chest.y) < CHEST_R;
+        b.state = 'done';
+        if (hit) {
+          round.hit++;
+          street.splat(clamp(eye.x, -street.winW * 0.3, street.winW * 0.3), clamp(eye.y, street.winY - street.winH * 0.25, street.winY + street.winH * 0.25));
+          call('Splat!');
+          noise(380, 0.4, 0.9, 0.4);
+        } else { round.dodged++; points(1); call('Dodged!'); note(660, 0.15); }
+      }
+    } else if (b.state === 'back') {
+      b.t += dt / 0.55;
+      p.lerpVectors(b.from, b.to, b.t);
+      p.y += Math.sin(Math.min(1, b.t) * Math.PI) * 0.5;
+      if (b.t >= 1) {
+        b.state = 'done';
+        round.returned++; points(3); man.shake = 0.7;
+        street.puff(p, 26, 2.2, 0.09);
+        call('Right back at him!', 900);
+        noise(500, 0.3, 0.8, 0.5); note(523, 0.15); note(784, 0.25, 0.1);
+      }
+    } else if (b.state === 'fall') {
+      b.v.y -= 7 * dt;
+      p.addScaledVector(b.v, dt);
+      if (p.y < 0.1) { street.puff(p, 8, 1); b.state = 'done'; }
+    }
+  }
+  balls = balls.filter(b => b.state !== 'done' || street.remove(b.mesh));
+}
+
+function swat(b, h) {
+  const p = b.mesh.position, speed = Math.hypot(h.vx, h.vy);
+  round.swatted++; points(2);
+  street.puff(p, 14, 1.6, 0.05);
+  noise(1100, 0.16, 1, 0.5);
+  if (speed > 1.1) { // a real swing sends it home
+    b.state = 'back'; b.t = 0; b.from = p.clone();
+    b.to = new THREE.Vector3(man.x, 1.55, SNOWMAN_Z + 0.4);
+  } else {
+    b.state = 'fall';
+    b.v = new THREE.Vector3(h.vx * 0.8 + (Math.random() - 0.5), 1.2, -2.2);
+    call('Blocked!');
+  }
+}
+
+function moveMan(dt, now) {
+  const m = street.man, playing = phase === 'play' && round.ready <= 0;
+  if (!man) man = { x: 0, to: 0, wait: 9e9, wind: 0, shake: 0, follow: 0 };
+  man.x += (man.to - man.x) * (1 - Math.exp(-dt * 4));
+  const hop = Math.abs(man.to - man.x);
+  m.root.position.set(man.x, hop > 0.05 ? Math.abs(Math.sin(now / 90)) * 0.16 : 0, SNOWMAN_Z);
+  street.manShadow.position.x = man.x;
+  man.shake = Math.max(0, man.shake - dt);
+  man.follow = Math.max(0, man.follow - dt);
+  m.body.rotation.z = Math.sin(now / 40) * man.shake * 0.35 + Math.sin(now / 900) * 0.025;
+  m.head.rotation.y = clamp((eye.x - man.x) * 0.12, -0.5, 0.5);
+  m.left.rotation.z = 1.15 + Math.sin(now / 500) * 0.1;
+  if (playing && tracked(now)) {
+    if (man.wind > 0) {
+      man.wind -= dt;
+      if (man.wind <= 0) {
+        throwBall();
+        m.held.visible = false;
+        man.follow = 0.3;
+        const pace = 1 - round.left / ROUND;
+        man.wait = 1.15 - 0.55 * pace + Math.random() * 0.5;
+        if (Math.random() < 0.55) man.to = (Math.random() - 0.5) * 3;
+      }
+    } else if ((man.wait -= dt) <= 0 && hop < 0.1 && round.left > 1.6) { man.wind = 0.55; m.held.visible = true; }
+  }
+  // Arm: rests out to the side, leans back to wind up, then whips forward.
+  m.right.rotation.z = man.wind > 0 ? -0.35 : -0.9;
+  const goal = man.wind > 0 ? -1.0 : man.follow > 0 ? 1.5 : 0;
+  m.right.rotation.x += (goal - m.right.rotation.x) * (1 - Math.exp(-dt * (man.follow > 0 ? 30 : 11)));
+}
+
+const tracked = now => input !== 'camera' || (tracker.visible(now) && tracker.zero);
+
+function playStep(dt, now) {
+  if (input === 'camera') {
+    if (!tracker.zero) { show('setup'); return; } // the phone was turned: centre again
+    $('rate').textContent = now < toolsUntil ? `Tracking ${Math.round(tracker.rate)}/s, ${Math.round(tracker.cost)} ms (${tracker.mode})` : '';
+    if (!tracked(now)) { call('Step back into view', 300); return; }
+  }
+  if (round.ready > 0) {
+    round.ready -= dt;
+    const n = Math.ceil(round.ready);
+    if (n < round.beep) { round.beep = n; call(n > 0 ? n : 'Fight!', 800); note(n > 0 ? 440 : 880, 0.2); }
+    return;
+  }
+  round.left -= dt;
+  $('clock').textContent = Math.max(0, Math.ceil(round.left));
+  moveBalls(dt);
+  if (round.left <= 0 && !balls.length) endRound();
+}
+
+function resultsStep(dt, now) {
+  if (input !== 'camera' || !tracker.visible(now)) return;
+  const up = hands.every(h => h.on && h.y > eye.y + 0.12);
+  held = up ? held + dt : 0;
+  if (held > 0.9) startRound();
+}
+
+// ---------- main loop ----------
+function step(now) {
+  const dt = clamp((now - last) / 1000, 0.001, 0.05);
+  slow = slow * 0.98 + (now - last) * 0.02;
+  last = now;
+  if (slow > 30 && street.ratio > 1.25 && phase === 'play') { street.ratio = 1.25; street.resize(); }
+  follow(dt, now);
+  if (phase === 'setup') setupStep(dt, now);
+  else if (phase === 'play') playStep(dt, now);
+  else if (phase === 'results') resultsStep(dt, now);
+  $('tools').hidden = !(input === 'camera' && (phase === 'play' || phase === 'setup') && now < toolsUntil);
+  moveMan(dt, now);
+  drawHands();
+  street.update(dt, now / 1000);
+  street.look(eye);
+  street.render();
+}
+(function loop() { requestAnimationFrame(loop); step(performance.now()); })();
+
+$('start').onclick = () => startCamera(true);
+$('startphone').onclick = () => startCamera(false);
+$('retry').onclick = () => startCamera(tv);
+$('delay').onclick = () => { setLag(DELAYS[(DELAYS.indexOf(Math.round(lag * 1000)) + 1) % DELAYS.length]); toolsUntil = performance.now() + 6000; };
+$('touch').onclick = $('touch2').onclick = startTouch;
+$('replay').onclick = startRound;
+$('recenter').onclick = () => { tracker.zero = null; show('setup'); };
+$('engine').onclick = async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try { await tracker.switchMode(); } catch (err) { console.warn(err); await tracker.create('CPU').catch(() => {}); }
+  b.disabled = false;
+};
+const point = e => {
+  const x = (e.clientX / innerWidth - 0.5) * street.winW, y = street.winY + (0.5 - e.clientY / innerHeight) * street.winH;
+  const now = performance.now(), dt = Math.max(8, now - finger.t) / 1000;
+  if (dt < 0.1) { finger.vx = (x - finger.x) / dt; finger.vy = (y - finger.y) / dt; }
+  finger.x = x; finger.y = y; finger.t = now;
+};
+// Tapping the picture brings up the tuning buttons for a few seconds; the TV stays clear otherwise.
+addEventListener('pointerdown', e => { if (!e.target.closest('button')) toolsUntil = performance.now() + 6000; });
+$('view').addEventListener('pointermove', point);
+$('view').addEventListener('pointerdown', point);
+addEventListener('resize', () => street.resize());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || input !== 'camera') return;
+  keepAwake();
+  tracker.video.play().catch(() => {});
+  audio?.resume();
+});
+// iOS ends the camera when a call or another app takes it.
+tracker.video.addEventListener('playing', () => {
+  const track = tracker.stream?.getVideoTracks()[0];
+  if (track) track.onended = () => problem('The camera stopped', 'Another app may have taken it. Try again to pick up where you were.');
+});
+
+// For checking the game from the browser console.
+window.snowball = { tracker, eye, hands, street, step, setLag, get round() { return round; }, get phase() { return phase; }, get balls() { return balls; } };

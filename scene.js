@@ -3,7 +3,6 @@
 // and the player stands at positive z.
 import * as THREE from './vendor/three.module.js';
 
-export const SNOWMAN_Z = -7;
 export const HAND_Z = 0.2;
 
 const lam = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
@@ -117,9 +116,11 @@ function snowman() {
     brow.rotation.z = s * 0.38;
   }
   for (let i = -2; i <= 2; i++) add(head, ball(0.022, 8), coal, i * 0.05, -0.12 + Math.abs(i) * 0.012, 0.265);
-  add(head, new THREE.CylinderGeometry(0.33, 0.33, 0.035, 24), DARK, 0, 0.23);
-  add(head, new THREE.CylinderGeometry(0.2, 0.21, 0.34, 24), DARK, 0, 0.41);
-  add(head, new THREE.CylinderGeometry(0.214, 0.214, 0.07, 24), lam(0xd8343f), 0, 0.29);
+  const hat = new THREE.Group();
+  head.add(hat);
+  add(hat, new THREE.CylinderGeometry(0.33, 0.33, 0.035, 24), DARK, 0, 0.23);
+  add(hat, new THREE.CylinderGeometry(0.2, 0.21, 0.34, 24), DARK, 0, 0.41);
+  add(hat, new THREE.CylinderGeometry(0.214, 0.214, 0.07, 24), lam(0xd8343f), 0, 0.29);
   const scarf = add(body, new THREE.TorusGeometry(0.25, 0.075, 10, 24), lam(0xd8343f), 0, 1.5);
   scarf.rotation.x = Math.PI / 2;
   add(body, box(0.14, 0.46, 0.06), lam(0xd8343f), 0.16, 1.26, 0.37).rotation.z = 0.12;
@@ -137,7 +138,9 @@ function snowman() {
   right.rotation.z = -0.9;
   const held = add(right, ball(0.13, 14), snow, 0, 0.82);
   held.visible = false;
-  return { root, body, head, left, right, held };
+  // Three dots over his head count the hits he can still take.
+  const pips = [-1, 0, 1].map(i => add(root, ball(0.07, 12), flat(0xff5a55, { fog: false }), i * 0.2, 2.42));
+  return { root, body, head, hat, left, right, held, pips };
 }
 
 function mitten(side) {
@@ -183,7 +186,7 @@ export class Street {
     const hues = [0x7d93c9, 0xd98a76, 0xe3b773, 0x6f9c9e, 0xb87a96, 0x8f86c4, 0xd9a07a, 0x7596b8];
     [[-7.6, -7.5], [7.7, -9], [-7.8, -15], [7.8, -16.5], [-8, -23], [8, -24.5], [-8.2, -31], [8.2, -33]]
       .forEach(([x, z], i) => s.add(house(x, z, 5.4, i % 3 === 1 ? 2.7 : 4.1, hues[i])));
-    [[-4.4, -11.2, 1.05, 1], [4.6, -12.7, 0.9], [-4.6, -19, 1], [4.7, -20.6, 1.15, 1], [-4.8, -27, 1.1], [4.9, -28.6, 1], [-3.9, -4.4, 0.6], [4.3, -5.2, 0.72, 1], [-3.05, -2.7, 0.78, 1], [3.15, -3.1, 0.7]]
+    [[-4.4, -11.2, 1.05, 1], [4.6, -12.7, 0.9], [-4.6, -19, 1], [4.7, -20.6, 1.15, 1], [-4.8, -27, 1.1], [4.9, -28.6, 1], [-3.9, -4.4, 0.6], [4.3, -5.2, 0.72, 1]]
       .forEach(a => s.add(tree(...a)));
     // The end of the street: hills and a little church.
     for (const [x, r] of [[-22, 17], [2, 14], [24, 18]]) add(s, ball(r, 28), lam(0x9da9da), x, -r * 0.55, -58);
@@ -192,7 +195,7 @@ export class Street {
     add(s, new THREE.ConeGeometry(1.3, 3.4, 4), SNOW, 0.6, 10.9, -45.4).rotation.y = Math.PI / 4;
     add(s, box(0.6, 1, 0.1), WARM, 0.6, 7.9, -44.6);
     // Street lamps.
-    for (const [x, z] of [[-2.9, -5.2], [2.95, -9.8], [-2.95, -16], [2.95, -22]]) {
+    for (const [x, z] of [[-2.9, -5.2], [2.95, -12.2], [-2.95, -16], [2.95, -22]]) {
       add(s, new THREE.CylinderGeometry(0.045, 0.07, 2.9, 10), DARK, x, 1.45, z);
       add(s, box(0.27, 0.36, 0.27), WARM, x, 3.05, z);
       add(s, new THREE.ConeGeometry(0.27, 0.22, 4), SNOW, x, 3.33, z).rotation.y = Math.PI / 4;
@@ -214,18 +217,73 @@ export class Street {
     }
     // The snowman's low wall.
     for (let r = 0; r < 2; r++) for (let i = 0; i < 6 - r; i++) {
-      add(s, box(0.46, 0.27, 0.36), r ? SNOW : lam(0xe3e9ff), -1.18 + i * 0.48 + r * 0.24, 0.14 + r * 0.28, SNOWMAN_Z + 1.05);
+      add(s, box(0.46, 0.27, 0.36), r ? SNOW : lam(0xe3e9ff), -1.18 + i * 0.48 + r * 0.24, 0.14 + r * 0.28, -5.95);
     }
-    this.man = snowman();
-    this.man.root.position.set(0, 0, SNOWMAN_Z);
-    this.man.root.scale.setScalar(1.12);
-    s.add(this.man.root);
-    this.manShadow = add(s, new THREE.CircleGeometry(0.72, 24), new THREE.MeshBasicMaterial({ color: 0x6a78b8, transparent: true, opacity: 0.4, depthWrite: false }), 0, 0.03, SNOWMAN_Z);
-    this.manShadow.rotation.x = -Math.PI / 2;
+    // Gate pillars: tall enough to hide a snowman further up the street.
+    for (const x of [-1.35, 1.35]) {
+      add(s, box(0.84, 1.86, 0.6), lam(0x8c5a52), x, 0.93, -3);
+      for (let r = 0; r < 6; r++) add(s, box(0.86, 0.025, 0.62), lam(0xc9a596), x, 0.28 + r * 0.29, -3);
+      add(s, box(0.98, 0.14, 0.74), SNOW, x, 1.92, -3);
+      add(s, ball(0.2, 16), SNOW, x, 2.06, -3);
+      add(s, new THREE.TorusGeometry(0.19, 0.06, 8, 18), lam(0x2f6b4a), x, 1.35, -2.68);
+      add(s, ball(0.05, 8), lam(0xd8343f), x, 1.17, -2.62);
+    }
+    this.bake();
     this.hands = [mitten(-1), mitten(1)];
     this.hands.forEach(h => s.add(h));
     this.frame = new THREE.Group();
     s.add(this.frame);
+  }
+
+  // Joins everything that never moves into two meshes, which leaves the phone more time for tracking.
+  bake() {
+    this.scene.updateMatrixWorld(true);
+    const lit = [], plain = [];
+    this.scene.traverse(o => {
+      if (!o.isMesh || o.material.transparent || o.material.map) return;
+      (o.material.isMeshLambertMaterial ? lit : plain).push(o);
+    });
+    for (const [list, material] of [[lit, new THREE.MeshLambertMaterial({ vertexColors: true })], [plain, new THREE.MeshBasicMaterial({ vertexColors: true })]]) {
+      const parts = list.map(o => {
+        const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld);
+        return { g, c: o.material.color, n: g.attributes.position.count };
+      });
+      const total = parts.reduce((a, p) => a + p.n, 0);
+      const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+      let at = 0;
+      for (const { g, c, n } of parts) {
+        pos.set(g.attributes.position.array, at * 3);
+        nor.set(g.attributes.normal.array, at * 3);
+        for (let i = at; i < at + n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+        at += n;
+        g.dispose();
+      }
+      const all = new THREE.BufferGeometry();
+      all.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      all.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      all.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      list.forEach(o => { o.removeFromParent(); o.geometry.dispose(); });
+      this.scene.add(new THREE.Mesh(all, material));
+    }
+  }
+
+  newSnowman() {
+    const man = snowman();
+    man.root.scale.setScalar(1.12);
+    this.scene.add(man.root);
+    man.shadow = add(this.scene, new THREE.CircleGeometry(0.72, 24), new THREE.MeshBasicMaterial({ color: 0x6a78b8, transparent: true, opacity: 0.4, depthWrite: false }));
+    man.shadow.rotation.x = -Math.PI / 2;
+    return man;
+  }
+
+  newChunk(i) { // a piece of a broken snowman; the last two are his hat and nose
+    const r = i === 11 ? 0.2 : i === 12 ? 0.06 : 0.13 + (i * 7 % 5) * 0.045;
+    const m = i === 11 ? add(this.scene, new THREE.CylinderGeometry(0.22, 0.24, 0.38, 20), DARK)
+      : i === 12 ? add(this.scene, new THREE.ConeGeometry(0.06, 0.38, 10), lam(0xff8a34))
+        : add(this.scene, new THREE.IcosahedronGeometry(r, 1), SNOW);
+    m.userData.r = r;
+    m.visible = false;
+    return m;
   }
 
   effects() {

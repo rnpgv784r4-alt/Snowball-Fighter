@@ -1,9 +1,10 @@
-import { Street, THREE, SNOWMAN_Z, HAND_Z } from './scene.js?v=3';
+import { Street, THREE, HAND_Z } from './scene.js?v=4';
+import { Snowman, PLACES } from './snowmen.js?v=4';
 import { Tracker } from './tracker.js?v=3';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const ROUND = 60, STAND = 2.6, EYE = 1.5;     // seconds; metres from the glass; eye height
+const ROUND = 90, STAND = 2.6, EYE = 1.5;     // seconds; metres from the glass; eye height
 const SWAT_REACH = 0.32, SWAT_DEPTH = 1.1;    // forgiving on purpose: fast hands blur
 const DELAYS = [0, 100, 180, 260, 340];       // ms the TV picture may lag behind the phone
 const HEAD_R = 0.3, CHEST_R = 0.32;
@@ -11,6 +12,7 @@ const HEAD_R = 0.3, CHEST_R = 0.32;
 const SHIFT_X = 1.9, SHIFT_Y = 1.4, SHIFT_Z = 1.4;
 
 const street = new Street($('view'));
+const foes = PLACES.map(p => new Snowman(street, p));
 const tracker = new Tracker($('video'));
 const eye = { x: 0, y: EYE, z: STAND };
 const moved = { x: 0, y: 0 }; // the extra shift, which the whole body shares
@@ -20,7 +22,7 @@ const finger = { x: 0.35, y: 1.2, vx: 0, vy: 0, t: 0, down: false };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let phase = 'intro', input = 'none', balls = [], held = 0, last = performance.now(), slow = 0;
-let round, man, tv = false, lag = 0, toolsUntil = 0;
+let round, tv = false, lag = 0, toolsUntil = 0;
 
 // ---------- sound ----------
 let audio;
@@ -158,8 +160,9 @@ function startTouch() { unlockSound(); input = 'touch'; tv = false; document.bod
 function startRound() {
   balls.forEach(b => street.remove(b.mesh));
   balls = [];
-  round = { left: ROUND, ready: 3.2, score: 0, dodged: 0, swatted: 0, returned: 0, hit: 0, beep: 4 };
-  man = { x: 0, to: 0, wait: 0.8, wind: 0, shake: 0, follow: 0 };
+  round = { left: ROUND, ready: 3.2, score: 0, dodged: 0, swatted: 0, returned: 0, smashed: 0, hit: 0, beep: 4 };
+  foes.forEach(f => f.reset());
+  field.quiet = 0;
   $('score').textContent = '0';
   $('clock').textContent = ROUND;
   show('play');
@@ -168,7 +171,7 @@ function startRound() {
 function endRound() {
   const r = round;
   $('rtitle').textContent = `${r.score} points`;
-  $('rtext').textContent = `You dodged ${r.dodged}, swatted ${r.swatted} and hit the snowman ${r.returned} ${r.returned === 1 ? 'time' : 'times'}. He got you ${r.hit} ${r.hit === 1 ? 'time' : 'times'}.`;
+  $('rtext').textContent = `You dodged ${r.dodged}, swatted ${r.swatted} and smashed ${r.smashed} ${r.smashed === 1 ? 'snowman' : 'snowmen'}. They got you ${r.hit} ${r.hit === 1 ? 'time' : 'times'}.`;
   $('rstats').textContent = input === 'camera'
     ? `Tracking: ${Math.round(tracker.rate)} times a second, ${Math.round(tracker.cost)} ms each (${tracker.mode}). Allowed for ${Math.round(lag * 1000)} ms of TV delay.` : 'Played with a finger, no tracking.';
   $('again').hidden = input !== 'camera';
@@ -203,7 +206,7 @@ function follow(dt, now) {
       h.vx = s.vx; h.vy = s.vy;
     });
   } else if (input === 'touch') {
-    tx = finger.x * 0.45;
+    tx = finger.x / (street.winW / 2) * 0.95;
     chest.x = tx; chest.y = EYE - 0.38;
     if (now - finger.t > 80) finger.vx = finger.vy = 0;
     const h = hands[1];
@@ -255,16 +258,16 @@ function setupStep(dt, now) {
 }
 
 // ---------- the fight ----------
-function throwBall() {
+function throwBall(foe) {
   const mesh = street.newBall(), from = new THREE.Vector3();
-  street.man.held.getWorldPosition(from);
+  foe.look.held.getWorldPosition(from);
   const side = Math.random() < 0.5 ? -1 : 1, pick = Math.random();
   const aim = pick < 0.55 ? [eye.x, eye.y] : pick < 0.8 ? [chest.x + side * 0.2, chest.y + 0.12] : [chest.x, chest.y];
   const time = 1.55 - 0.5 * (1 - round.left / ROUND);
   // Never aimed low, so ducking always works, even if he throws while you are crouched.
   const to = new THREE.Vector3(aim[0], Math.max(aim[1], EYE - 0.2), eye.z - 0.5);
   mesh.position.copy(from);
-  balls.push({ mesh, from, to, t: 0, time, arc: 0.45 + Math.random() * 0.3, state: 'in' });
+  balls.push({ foe, mesh, from, to, t: 0, time, arc: 0.45 + Math.random() * 0.3, state: 'in' });
   noise(700, 0.25, 0.35, 2.4);
 }
 
@@ -314,14 +317,21 @@ function moveBalls(dt) {
       }
     } else if (b.state === 'back') {
       b.t += dt / 0.55;
+      b.foe.chest(b.to);
       p.lerpVectors(b.from, b.to, b.t);
       p.y += Math.sin(Math.min(1, b.t) * Math.PI) * 0.5;
       if (b.t >= 1) {
         b.state = 'done';
-        round.returned++; points(3); man.shake = 0.7;
         street.puff(p, 26, 2.2, 0.09);
-        call('Right back at him!', 900);
-        noise(500, 0.3, 0.8, 0.5); note(523, 0.15); note(784, 0.25, 0.1);
+        noise(500, 0.3, 0.8, 0.5);
+        if (!b.foe.awake) continue;
+        round.returned++; points(3); note(523, 0.15);
+        if (b.foe.hit()) {
+          round.smashed++; points(10);
+          street.puff(p, 40, 3.5, 0.12);
+          call('Smashed!', 1000);
+          noise(220, 0.7, 1, 0.4); note(784, 0.2, 0.1); note(1047, 0.35, 0.2);
+        } else call(b.foe.hits === 1 ? 'Hit! Two more' : 'Hit! One more', 800);
       }
     } else if (b.state === 'fall') {
       b.v.y -= 7 * dt;
@@ -339,7 +349,8 @@ function swat(b, h) {
   noise(1100, 0.16, 1, 0.5);
   if (speed > 1.1) { // a real swing sends it home
     b.state = 'back'; b.t = 0; b.from = p.clone();
-    b.to = new THREE.Vector3(man.x, 1.55, SNOWMAN_Z + 0.4);
+    if (!b.foe.awake) b.foe = foes.filter(f => f.awake).sort((m, n) => Math.abs(m.x - p.x) - Math.abs(n.x - p.x))[0] || b.foe;
+    b.to = b.foe.chest(new THREE.Vector3());
   } else {
     b.state = 'fall';
     b.v = new THREE.Vector3(h.vx * 0.8 + (Math.random() - 0.5), 1.2, -2.2);
@@ -347,35 +358,24 @@ function swat(b, h) {
   }
 }
 
-function moveMan(dt, now) {
-  const m = street.man, playing = phase === 'play' && round.ready <= 0;
-  if (!man) man = { x: 0, to: 0, wait: 9e9, wind: 0, shake: 0, follow: 0 };
-  man.x += (man.to - man.x) * (1 - Math.exp(-dt * 4));
-  const hop = Math.abs(man.to - man.x);
-  m.root.position.set(man.x, hop > 0.05 ? Math.abs(Math.sin(now / 90)) * 0.16 : 0, SNOWMAN_Z);
-  street.manShadow.position.x = man.x;
-  man.shake = Math.max(0, man.shake - dt);
-  man.follow = Math.max(0, man.follow - dt);
-  m.body.rotation.z = Math.sin(now / 40) * man.shake * 0.35 + Math.sin(now / 900) * 0.025;
-  m.head.rotation.y = clamp((eye.x - man.x) * 0.12, -0.5, 0.5);
-  m.left.rotation.z = 1.15 + Math.sin(now / 500) * 0.1;
-  if (playing && tracked(now)) {
-    if (man.wind > 0) {
-      man.wind -= dt;
-      if (man.wind <= 0) {
-        throwBall();
-        m.held.visible = false;
-        man.follow = 0.3;
-        const pace = 1 - round.left / ROUND;
-        man.wait = 1.15 - 0.55 * pace + Math.random() * 0.5;
-        if (Math.random() < 0.55) man.to = (Math.random() - 0.5) * 3;
-      }
-    } else if ((man.wait -= dt) <= 0 && hop < 0.1 && round.left > 1.6) { man.wind = 0.55; m.held.visible = true; }
-  }
-  // Arm: rests out to the side, leans back to wind up, then whips forward.
-  m.right.rotation.z = man.wind > 0 ? -0.35 : -0.9;
-  const goal = man.wind > 0 ? -1.0 : man.follow > 0 ? 1.5 : 0;
-  m.right.rotation.x += (goal - m.right.rotation.x) * (1 - Math.exp(-dt * (man.follow > 0 ? 30 : 11)));
+const field = { // what the snowmen need to know about the game
+  eye, playing: false, pace: 0, quiet: 0,
+  // One throw at a time keeps it fair when several of them are awake.
+  mayThrow(foe) {
+    const coming = balls.filter(b => b.state === 'in').length;
+    if (round.left < 1.6 || coming > 1 || foes.some(f => f.wind > 0)) return false;
+    return this.quiet > (foe.fresh ? 0.45 : 0.95 - 0.3 * this.pace);
+  },
+  throwBall(foe) { throwBall(foe); this.quiet = 0; },
+  spotted() { call('Look out!'); note(330, 0.12); note(247, 0.2, 0.1); },
+};
+function moveFoes(dt, now) {
+  field.playing = phase === 'play' && round.ready <= 0 && !!tracked(now) && $('turn').hidden;
+  field.pace = round ? 1 - Math.max(0, round.left) / ROUND : 0;
+  if (field.playing) field.quiet += dt;
+  foes.forEach(f => f.update(dt, now, field));
+  // With nobody left to fight, point the player at the ones still hiding.
+  if (field.playing && field.quiet > 2.5 && !foes.some(f => f.awake) && foes.some(f => f.state === 'hiding')) { field.quiet = 0; call('Lean to find more', 1600); }
 }
 
 const tracked = now => input !== 'camera' || (tracker.visible(now) && tracker.zero);
@@ -425,7 +425,7 @@ function step(now) {
   else if (phase === 'play') playStep(dt, now);
   else if (phase === 'results') resultsStep(dt, now);
   $('tools').hidden = !(input === 'camera' && (phase === 'play' || phase === 'setup') && now < toolsUntil);
-  moveMan(dt, now);
+  moveFoes(dt, now);
   drawHands();
   street.update(dt, now / 1000);
   street.look(eye);
@@ -476,4 +476,4 @@ tracker.video.addEventListener('playing', () => {
 });
 
 // For checking the game from the browser console.
-window.snowball = { tracker, eye, hands, street, step, setLag, get round() { return round; }, get phase() { return phase; }, get balls() { return balls; } };
+window.snowball = { tracker, eye, hands, street, step, setLag, foes, get round() { return round; }, get phase() { return phase; }, get balls() { return balls; } };

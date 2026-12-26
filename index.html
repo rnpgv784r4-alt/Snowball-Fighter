@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Snowball Fighter</title>
-<meta name="claude:search" content="A small motion-tracked snowball fight for iPhone. The screen is a window onto a snowy street at dusk: the front camera follows your head so the view shifts as you move, and your hands become red mittens. Lean to dodge the snowman's throws and swat snowballs back at him in a 60 second round.">
+<meta name="description" content="A snowball fight you play with your whole body. Run in place to run through a snowy neighborhood, turn your shoulders to steer, and throw snowballs at the snowmen.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1d2b53">
 <meta name="mobile-web-app-capable" content="yes">
@@ -45,7 +45,9 @@ button:disabled{opacity:.6}
 #score,#clock{position:absolute;top:calc(12px + env(safe-area-inset-top));font-size:clamp(34px,11vmin,72px);font-variant-numeric:tabular-nums}
 #score{left:calc(22px + env(safe-area-inset-left))}
 #clock{right:calc(22px + env(safe-area-inset-right))}
-#call{position:absolute;left:0;right:0;top:24%;padding:0 16px;text-align:center;font-size:clamp(38px,13vmin,96px);opacity:0;transition:opacity .15s}
+#map{position:absolute;right:calc(16px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));width:clamp(84px,27vmin,190px)}
+.tv #map{right:0;bottom:2vh}
+#call{position:absolute;left:0;right:0;top:36%;padding:0 16px;text-align:center;font-size:clamp(30px,11vmin,84px);line-height:1.05;opacity:0;transition:opacity .15s}
 #call.on{opacity:1}
 #rate{position:absolute;left:calc(22px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));font-size:13px;opacity:.85}
 #tools{position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
@@ -59,7 +61,7 @@ button:disabled{opacity:.6}
 .tv #setup,.tv #results,.tv #loading{padding-left:var(--side);padding-right:var(--side);padding-bottom:7vh}
 .tv #cam:not(.away){right:var(--side);top:6vh}
 .tv #score,.tv #clock{font-size:clamp(44px,17vmin,110px)}
-.tv #call{font-size:clamp(48px,20vmin,150px)}
+.tv #call{font-size:clamp(40px,15vmin,120px)}
 .tv #setuptext,.tv #rtitle{font-size:clamp(38px,14vmin,96px)!important}
 .tv #setupsub,.tv #rtext,.tv #again{font-size:clamp(20px,6.4vmin,40px)!important;max-width:none;line-height:1.25}
 .tv #rstats{max-width:none}
@@ -79,7 +81,8 @@ button:disabled{opacity:.6}
 <canvas id="view" aria-label="A snowy street at dusk with a snowman throwing snowballs"></canvas>
 
 <div id="hud" hidden>
-  <div id="score">0</div><div id="clock">90</div>
+  <div id="score">0</div><div id="clock">120</div>
+  <canvas id="map" width="200" height="200" aria-hidden="true"></canvas>
   <div id="call" role="status"></div><div id="rate"></div>
 </div>
 
@@ -87,7 +90,7 @@ button:disabled{opacity:.6}
 
 <section class="panel" id="intro">
   <h1>Snowball Fighter</h1>
-  <p>Dodge, or swat the snowballs back. Three hits smash a snowman. More are hiding, and they attack once you spot them.</p>
+  <p>Run in place to run through the streets, and turn your shoulders to steer. Throw snowballs to smash the snowmen, or sneak up behind one and smash him with a single hit.</p>
   <div class="row"><button id="start">Play on the TV</button><button id="startphone" class="quiet">Play on this phone</button><button id="touch" class="quiet">Try with a finger</button></div>
   <p class="small">Your video is processed on this phone. It is never recorded or sent anywhere.</p>
 </section>
@@ -156,6 +159,6 @@ button:disabled{opacity:.6}
 </section>
 
 <div id="tools" hidden><button id="delay"></button><button id="recenter">Recenter</button><button id="engine">Switch tracking mode</button></div>
-<script type="module" src="game.js?v=4"></script>
+<script type="module" src="game.js?v=5"></script>
 </body>
 </html>

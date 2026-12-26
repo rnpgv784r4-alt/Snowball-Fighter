@@ -23,6 +23,25 @@ class Point {
   reset() { this.fx.reset(); this.fy.reset(); }
 }
 
+// Counts the ups and downs of a repeating movement. Running in place shows up twice:
+// the head and shoulders bob, and the knees take turns to rise.
+export class Stride {
+  constructor(least) { this.least = least; this.reset(); }
+  reset() { this.turns = []; this.dir = 0; this.peak = this.low = null; }
+  feed(v, now) {
+    if (this.peak === null) { this.peak = this.low = v; return; }
+    this.peak = Math.max(this.peak, v); this.low = Math.min(this.low, v);
+    if (this.dir >= 0 && this.peak - v > this.least) { this.mark(now, this.peak - this.low); this.dir = -1; this.low = v; this.peak = v; }
+    else if (this.dir <= 0 && v - this.low > this.least) { this.mark(now, this.peak - this.low); this.dir = 1; this.low = v; this.peak = v; }
+  }
+  mark(now) { this.turns.push(now); while (now - this.turns[0] > 1400) this.turns.shift(); }
+  rate(now) { // changes of direction each second, or 0 when the rhythm has stopped
+    const n = this.turns.length;
+    if (n < 4 || now - this.turns[n - 1] > 480) return 0;
+    return (n - 1) / Math.max(0.3, (this.turns[n - 1] - this.turns[0]) / 1000);
+  }
+}
+
 async function download(url, onBytes) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
@@ -48,6 +67,8 @@ export class Tracker {
     this.hands = [0, 1].map(() => ({ p: new Point(3, 5), seen: 0, vx: 0, vy: 0 }));
     this.scale = null;   // camera pixels per metre at the player's distance
     this.zero = null;    // where the player stood when centred
+    this.bob = new Stride(0.01); this.knees = new Stride(0.05);
+    this.twist = 0; this.twistZero = 0; // how far the shoulders are turned, in radians, right is positive
     this.lastSeen = -1e9;
     this.frames = []; this.costs = [];
     this.lastFrame = -1; this.lastTime = 0; this.stamp = 0;
@@ -115,23 +136,23 @@ export class Tracker {
     if (this.size !== size) { this.size = size; this.scale = null; this.zero = null; } // the phone was turned
     this.stamp = Math.max(this.stamp + 1, now);
     const t0 = performance.now();
-    let found;
-    try { found = this.pose.detectForVideo(v, this.stamp).landmarks[0]; } catch (e) { this.error = e; return false; }
+    let found, solid;
+    try { const r = this.pose.detectForVideo(v, this.stamp); found = r.landmarks[0]; solid = r.worldLandmarks[0]; } catch (e) { this.error = e; return false; }
     this.costs.push(performance.now() - t0);
     if (this.costs.length > 60) this.costs.shift();
     this.frames.push(now);
     while (now - this.frames[0] > 2000) this.frames.shift();
     this.marks = found || null;
-    if (found) this.read(found, now);
+    if (found) this.read(found, now, solid);
     return true;
   }
 
-  read(m, now) {
+  read(m, now, solid) {
     const W = this.width, H = this.height;
     const sure = i => m[i].visibility ?? 1;
     if (sure(0) < 0.5 || sure(11) < 0.5 || sure(12) < 0.5) return;
     const dt = Math.min(0.2, Math.max(0.008, (now - this.lastTime) / 1000));
-    if (now - this.lastSeen > 600) { this.head.reset(); this.chest.reset(); this.hands.forEach(h => h.p.reset()); }
+    if (now - this.lastSeen > 600) { this.head.reset(); this.chest.reset(); this.hands.forEach(h => h.p.reset()); this.bob.reset(); this.knees.reset(); }
     this.lastTime = this.lastSeen = now;
     const wide = Math.hypot((m[11].x - m[12].x) * W, (m[11].y - m[12].y) * H) / SHOULDERS;
     // Turning sideways narrows the shoulders, so distance follows them slowly.
@@ -141,6 +162,13 @@ export class Tracker {
     for (const i of HEAD_MARKS) { hx += X(m[i]) / HEAD_MARKS.length; hy += Y(m[i]) / HEAD_MARKS.length; }
     this.head.set(hx, hy, dt);
     this.chest.set((X(m[11]) + X(m[12])) / 2, (Y(m[11]) + Y(m[12])) / 2 - 0.12, dt);
+    this.bob.feed((Y(m[0]) + Y(m[11]) + Y(m[12])) / 3, now);
+    if (sure(25) > 0.6 && sure(26) > 0.6) this.knees.feed(Y(m[25]) - Y(m[26]), now);
+    if (solid) {
+      const angle = (l, r) => Math.atan2(solid[r].z - solid[l].z, Math.max(0.02, solid[l].x - solid[r].x));
+      const turn = angle(11, 12) * 0.65 + angle(23, 24) * 0.35;
+      this.twist += (turn - this.twist) * (1 - Math.exp(-dt / 0.16)); // steady through swinging arms
+    }
     [[15, 17, 19], [16, 18, 20]].forEach(([wrist, pinky, index], i) => {
       const h = this.hands[i];
       if (sure(wrist) < 0.35) return;
@@ -153,7 +181,12 @@ export class Tracker {
     });
   }
 
-  center() { this.zero = { x: this.head.x, y: this.head.y, scale: this.scale }; }
+  center() { this.zero = { x: this.head.x, y: this.head.y, scale: this.scale }; this.twistZero = this.twist; }
+  // 0 when standing, up to 1 at a brisk run in place.
+  running(now) {
+    const steps = Math.max(this.bob.rate(now) / 2, this.knees.rate(now));
+    return steps < 0.9 ? 0 : Math.min(1, 0.45 + (steps - 0.9) / 3.2);
+  }
   visible(now) { return now - this.lastSeen < 450; }
   handsVisible(now) { return this.hands.filter(h => now - h.seen < 300).length; }
   get rate() { return this.frames.length > 1 ? (this.frames.length - 1) / ((this.frames.at(-1) - this.frames[0]) / 1000) : 0; }

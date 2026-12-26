@@ -50,7 +50,7 @@ function note(freq, length, at = 0) {
 // ---------- screens ----------
 function show(name) {
   phase = name;
-  for (const id of ['intro', 'loading', 'setup', 'problem', 'results']) $(id).hidden = id !== name;
+  for (const id of ['intro', 'pick', 'mirror', 'place', 'loading', 'setup', 'problem', 'results']) $(id).hidden = id !== name;
   $('hud').hidden = name !== 'play';
   $('cam').classList.toggle('away', name !== 'setup');
   toolsUntil = 0;
@@ -65,6 +65,53 @@ function call(text, ms = 700) {
 }
 function problem(title, text) { $('ptitle').textContent = title; $('ptext').textContent = text; show('problem'); }
 
+// ---------- getting the picture onto the TV ----------
+// A web page cannot start screen mirroring or tell whether it is on, so it explains and then waits.
+const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M7 14H4.5A1.5 1.5 0 0 1 3 12.5v-7A1.5 1.5 0 0 1 4.5 4h10A1.5 1.5 0 0 1 16 5.5V8"/><rect x="8" y="9" width="13" height="10" rx="1.5"/></svg>';
+const OPEN = 'On this iPhone, swipe down from the top right corner to open Control Center. On an iPhone with a Home button, swipe up from the bottom.';
+const TAP = name => `Tap <b>Screen Mirroring</b> ${ICON} and choose ${name}. If the TV shows a code, type it into the phone.`;
+const CLOSE = 'Swipe Control Center away. This page should now be on your TV.';
+const WIFI = 'Check that the phone and the TV device are on the same Wi-Fi network, then restart both.';
+const CABLE = 'Or connect the phone to the TV with a USB-C or Lightning to HDMI adapter.';
+const DEVICES = {
+  apple: { name: 'Apple TV', steps: ['Turn on the TV and switch it to your Apple TV.', OPEN, TAP('your Apple TV'), CLOSE],
+    help: `${WIFI} On the Apple TV, open Settings, General, AirPlay and make sure AirPlay is on.` },
+  smart: { name: 'LG, Sony or other smart TV', steps: ['Turn on the TV. It needs AirPlay, which many recent smart TVs have.', OPEN, TAP('your TV'), CLOSE],
+    help: `${WIFI} Look for AirPlay in the TV's settings and turn it on. If the TV has no AirPlay setting, it can't show an iPhone by itself. ${CABLE}` },
+  roku: { name: 'Roku', steps: ['On the Roku, open Settings, then Apple AirPlay and HomeKit, and make sure AirPlay is on.', OPEN, TAP('your Roku'), CLOSE],
+    help: `${WIFI} Some older Rokus don't have AirPlay. ${CABLE}` },
+  fire: { name: 'Fire TV Stick', steps: ["A Fire TV Stick can't show an iPhone by itself. If your TV has AirPlay built in, tap Different device and choose the smart TV option.", 'Otherwise, install an AirPlay receiver app such as AirScreen on the Fire TV Stick and open it.', OPEN, TAP('the name the app shows'), CLOSE],
+    help: `${WIFI} ${CABLE}` },
+  google: { name: 'Chromecast or Google TV', steps: ["A Chromecast can't show an iPhone by itself. If your TV has AirPlay built in, as many Sony TVs do, you can use that.", OPEN, TAP('your TV'), CLOSE],
+    help: `${WIFI} If your TV isn't in the list, it may not have AirPlay. ${CABLE}` },
+};
+let device = null;
+try { device = DEVICES[localStorage.getItem('tv-device')] || null; } catch { /* storage is off */ }
+for (const [id, d] of Object.entries(DEVICES)) {
+  const b = document.createElement('button');
+  b.textContent = d.name;
+  b.id = `tv-${id}`;
+  b.onclick = () => {
+    device = d;
+    try { localStorage.setItem('tv-device', id); } catch { /* storage is off */ }
+    showMirror();
+  };
+  $('devices').append(b);
+}
+function showMirror() {
+  $('mtitle').textContent = `Put this on your TV with ${device === DEVICES.smart || device === DEVICES.google ? 'AirPlay' : device.name}`;
+  $('msteps').innerHTML = device.steps.map(s => `<li>${s}</li>`).join('');
+  $('help').textContent = device.help;
+  $('help').hidden = true;
+  show('mirror');
+  $('mirror').scrollTop = 0;
+}
+$('pickback').onclick = () => show('intro');
+$('other').onclick = () => show('pick');
+$('ontv').onclick = () => show('place');
+$('placeback').onclick = () => showMirror();
+$('nohelp').onclick = () => { $('help').hidden = false; $('help').scrollIntoView({ block: 'nearest' }); };
+
 function setLag(ms) { lag = ms / 1000; $('delay').textContent = `TV delay ${ms} ms`; }
 
 async function startCamera(onTv) {
@@ -74,7 +121,7 @@ async function startCamera(onTv) {
   setLag(tv ? 180 : 0);
   // Hides Safari's bars where the phone allows it.
   try { document.documentElement.requestFullscreen?.().catch(() => {}); } catch { /* not offered */ }
-  const starters = ['start', 'startphone', 'retry'].map($);
+  const starters = ['go', 'startphone', 'retry'].map($);
   starters.forEach(b => { b.disabled = true; });
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new DOMException('', 'NotAllowedError');
@@ -372,7 +419,8 @@ function step(now) {
 }
 (function loop() { requestAnimationFrame(loop); step(performance.now()); })();
 
-$('start').onclick = () => startCamera(true);
+$('start').onclick = () => { unlockSound(); device ? showMirror() : show('pick'); };
+$('go').onclick = () => startCamera(true);
 $('startphone').onclick = () => startCamera(false);
 $('retry').onclick = () => startCamera(tv);
 $('delay').onclick = () => { setLag(DELAYS[(DELAYS.indexOf(Math.round(lag * 1000)) + 1) % DELAYS.length]); toolsUntil = performance.now() + 6000; };

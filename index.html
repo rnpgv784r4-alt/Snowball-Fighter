@@ -13,9 +13,18 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--night);color:var
 #view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 [hidden]{display:none!important}
 h1,.big,#score,#clock{font-family:"Titan One",Nunito,system-ui,sans-serif;font-weight:400;line-height:1.05;margin:0}
-.panel{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;
+.panel{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;overflow-y:auto;-webkit-overflow-scrolling:touch;
   padding:20px calc(24px + env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
   background:linear-gradient(to top,rgba(17,25,58,.94) 20%,rgba(17,25,58,.55) 62%,transparent)}
+.panel>:first-child{margin-top:auto}
+.panel>*{flex:none}
+.guide{background:linear-gradient(to top,rgba(17,25,58,.96) 55%,rgba(17,25,58,.72))}
+.guide h1{font-size:clamp(28px,7vmin,48px)}
+.guide ol{margin:0;padding:0;list-style:none;counter-reset:n;display:grid;gap:10px;max-width:62ch}
+.guide li{counter-increment:n;position:relative;padding-left:42px;min-height:30px}
+.guide li::before{content:counter(n);position:absolute;left:0;top:-1px;width:30px;height:30px;border-radius:50%;background:#ffd27a;color:#1d2b53;font-weight:800;line-height:30px;text-align:center}
+.guide svg{width:24px;height:24px;vertical-align:-6px}
+#help{background:rgba(255,255,255,.12);border-radius:14px;padding:12px 16px;max-width:62ch}
 .panel h1{font-size:clamp(34px,8vmin,60px)}
 .panel p{margin:0;max-width:60ch}
 .small{font-size:14px;opacity:.88}
@@ -62,9 +71,32 @@ button:disabled{opacity:.6}
 
 <section class="panel" id="intro">
   <h1>Snowball window</h1>
-  <p><b>On your TV:</b> open Control Center, tap Screen Mirroring and pick your Apple TV. Prop the phone sideways just under the TV with its screen facing you, and stand 6 to 8 feet back in a bright room.</p>
+  <p>Lean or duck out of the way, or swat the snowballs back at the snowman. Your iPhone's camera follows your head and hands.</p>
   <div class="row"><button id="start">Play on the TV</button><button id="startphone" class="quiet">Play on this phone</button><button id="touch" class="quiet">Try with a finger</button></div>
   <p class="small">Your video is processed on this phone. It is never recorded or sent anywhere.</p>
+</section>
+
+<section class="panel guide" id="pick" hidden>
+  <h1>What is your TV using?</h1>
+  <div class="row" id="devices"></div>
+  <div class="row"><button class="quiet" id="pickback">Back</button></div>
+</section>
+
+<section class="panel guide" id="mirror" hidden>
+  <h1 id="mtitle"></h1>
+  <ol id="msteps"></ol>
+  <p id="help" hidden></p>
+  <div class="row"><button id="ontv">I see this on my TV</button><button id="nohelp" class="quiet">It isn't working</button><button id="other" class="quiet">Different device</button></div>
+</section>
+
+<section class="panel guide" id="place" hidden>
+  <h1>Now set up the phone</h1>
+  <ol>
+    <li>Turn the phone sideways. If the picture doesn't turn, switch off Portrait Orientation Lock in Control Center.</li>
+    <li>Prop it up just under the TV, with its screen facing you.</li>
+    <li>Tap <b>Start camera</b>, then stand 6 to 8 feet back in a bright room and watch the TV.</li>
+  </ol>
+  <div class="row"><button id="go">Start camera</button><button id="placeback" class="quiet">Back</button></div>
 </section>
 
 <section class="panel" id="loading" hidden>
@@ -92,6 +124,6 @@ button:disabled{opacity:.6}
 </section>
 
 <div id="tools" hidden><button id="delay"></button><button id="recenter">Recenter</button><button id="engine">Switch tracking mode</button></div>
-<script type="module" src="game.js"></script>
+<script type="module" src="game.js?v=2"></script>
 </body>
 </html>

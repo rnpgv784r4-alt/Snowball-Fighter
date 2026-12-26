@@ -1,6 +1,5 @@
-// The street, the snowman and everything drawn in 3D.
-// Units are metres. The screen is a window in the plane z = 0; the street is at negative z
-// and the player stands at positive z.
+// Everything drawn in 3D: the pieces the course is built from, the snowmen, the snow and the view.
+// Units are metres. Inside the player's rig the screen is a pane of glass at z = 0, with the eye behind it.
 import * as THREE from './vendor/three.module.js';
 
 export const HAND_Z = 0.2;
@@ -195,7 +194,7 @@ export class Street {
     this.ratio = Math.min(devicePixelRatio || 1, 2);
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera();
-    this.scene.fog = new THREE.Fog(0xb795b4, 20, 66);
+    this.scene.fog = new THREE.Fog(0xc596ac, 30, 105);
     this.scene.add(new THREE.HemisphereLight(0xc3ccff, 0x8793d0, 2.1));
     const sun = new THREE.DirectionalLight(0xffc59a, 1.7);
     sun.position.set(-5, 6, 4);
@@ -208,167 +207,98 @@ export class Street {
 
   build() {
     const s = this.scene, W = Math.PI / 2;
-    this.solids = []; // boxes that stop people and snowballs: x0, x1, z0, z1 and height
-    const solid = (x, z, w, d, h) => this.solids.push({ x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2, h });
-    this.sky = new THREE.Mesh(new THREE.CylinderGeometry(105, 105, 74, 32, 1, true), new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false }));
+    this.sky = new THREE.Mesh(new THREE.CylinderGeometry(150, 150, 104, 32, 1, true), new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false }));
     this.sky.renderOrder = -1;
     s.add(this.sky);
-    const lay = (w, d, color, x, y, z) => { add(s, new THREE.PlaneGeometry(w, d), lam(color), x, y, z).rotation.x = -W; };
-    lay(260, 260, 0xdfe5fb, 0, 0, -25);
-    lay(6, 68, 0xb9c3e8, 0, 0.012, -25);
-    lay(116, 6.6, 0xb9c3e8, 0, 0.014, -22);
-    for (const o of [-1.1, 1.1]) { lay(0.32, 68, 0xa1add9, o, 0.02, -25); lay(116, 0.32, 0xa1add9, 0, 0.022, -22 + o); }
 
-    const hues = [0x7d93c9, 0xd98a76, 0xe3b773, 0x6f9c9e, 0xb87a96, 0x8f86c4, 0xd9a07a, 0x7596b8];
-    let n = 0;
-    const home = (x, z, face) => {
-      s.add(house(x, z, 5.4, n % 3 === 1 ? 2.8 : 4.1, hues[n * 3 % 8], face));
-      Math.abs(Math.sin(face)) > 0.5 ? solid(x, z, 4.7, 5.4, 6) : solid(x, z, 5.4, 4.7, 6);
-      n++;
-    };
-    for (const z of [-4, -12, -33, -41, -49]) { home(-7.9, z, W); home(7.9, z, -W); }
-    for (const x of [-23.5, -15.5, 15.5, 23.5]) { home(x, -29.7, 0); home(x, -14.3, Math.PI); }
-    home(-2.9, 11, Math.PI); home(2.9, 11, Math.PI);
-
-    const pine = (x, z, size, glow) => { s.add(tree(x, z, size, glow)); solid(x, z, size * 0.9, size * 0.9, 3 * size); };
-    [[-4.4, -8, 0.8, 1], [4.4, -8, 0.8], [4.5, -16.4, 0.9, 1], [-4.6, -28, 1, 1], [4.6, -37, 0.9], [-4.5, -45, 0.9, 1], [4.4, -53, 1], [-4.4, -54, 1.1],
-      [-11, -19, 0.9], [19.5, -26.2, 0.9, 1], [-19.5, -18, 0.9, 1], [28, -18, 1], [-29, -26, 1.1], [30, -28, 1.1],
-      [-38, -14, 1.3], [-52, -12, 1.4, 1], [-54, -27, 1.5], [-40, -31, 1.2, 1], [-47, -34, 1.4], [-34, -10, 1.2],
-      [38, -12, 1.3], [52, -13, 1.4], [55, -26, 1.5], [41, -33, 1.2], [50, -35, 1.4], [12, -3, 1.2], [-13, -5, 1.3], [16, -8, 1.1], [-17, -40, 1.3], [15, -42, 1.4], [-13, -50, 1.2], [13, -52, 1.3]]
-      .forEach(a => pine(...a));
-    pine(46, -22, 3, 1); // the town tree
-
-    const wall = (x, z, len, alongZ) => { // a waist-high snow wall to duck behind
-      for (let r = 0; r < 3; r++) for (let i = 0; i < Math.round(len / 0.5); i++) {
-        const o = (i + 0.5 + (r % 2) * 0.12) * 0.5 - len / 2;
-        add(s, box(alongZ ? 0.42 : 0.48, 0.28, alongZ ? 0.48 : 0.42), r === 2 ? SNOW : lam(0xe3e9ff), alongZ ? x : x + o, 0.14 + r * 0.29, alongZ ? z + o : z);
-      }
-      alongZ ? solid(x, z, 0.45, len, 0.88) : solid(x, z, len, 0.45, 0.88);
-    };
-    [[-1.7, -11, 2.5], [2, -27.5, 2.5], [-1.9, -37, 2.5], [1.5, -46, 3], [-14, -22, 3, 1], [17, -21, 3, 1], [-39, -22, 3, 1], [-46, -27, 3], [-50, -19, 3, 1], [40, -25, 3, 1], [47, -29, 3], [51, -18, 3, 1]]
-      .forEach(a => wall(...a));
-
-    const car = (x, z, color, alongX) => {
-      const g = new THREE.Group();
+    // Everything beside and on the course is stamped from these ready-made pieces.
+    const kit = this.kit = {};
+    const stamp = (name, make) => { const g = new THREE.Group(); make(g); g.updateMatrixWorld(true); const list = []; g.traverse(o => o.isMesh && list.push(o)); kit[name] = join(list, o => o.matrixWorld); list.forEach(o => o.geometry.dispose()); };
+    [0x7d93c9, 0xd98a76, 0xe3b773, 0x6f9c9e, 0xb87a96, 0x8f86c4].forEach((c, i) => stamp(`house${i}`, g => g.add(house(0, 0, 5.4, i % 3 === 1 ? 2.8 : 4.1, c, 0))));
+    stamp('tree', g => g.add(tree(0, 0, 1)));
+    stamp('lit', g => g.add(tree(0, 0, 1, 1)));
+    [0xc94f4a, 0x4f86b8, 0xe0a63c].forEach((color, i) => stamp(`car${i}`, g => {
       add(g, box(1.75, 0.6, 3.9), lam(color), 0, 0.62);
       add(g, box(1.5, 0.52, 2.1), lam(0x2b3358), 0, 1.15, 0.1);
       add(g, box(1.62, 0.18, 2.2), SNOW, 0, 1.47, 0.1);
       add(g, box(1.8, 0.12, 1.1), SNOW, 0, 0.97, -1.45);
       for (const a of [-1, 1]) {
-        add(g, ball(0.1, 8), WARM, a * 0.6, 0.66, -1.95);
+        add(g, ball(0.1, 8), flat(0xff5a55), a * 0.6, 0.66, 1.95);
         for (const b of [-1.2, 1.2]) add(g, new THREE.CylinderGeometry(0.33, 0.33, 0.2, 14), DARK, a * 0.82, 0.33, b).rotation.z = W;
       }
-      g.position.set(x, 0, z);
-      if (alongX) g.rotation.y = W;
-      s.add(g);
-      alongX ? solid(x, z, 3.9, 1.8, 1.5) : solid(x, z, 1.8, 3.9, 1.5);
-    };
-    car(3.3, -5, 0xc94f4a); car(-3.4, -34, 0x4f86b8); car(-22, -20, 0xe0a63c, 1); car(24, -24.3, 0x5c9a7c, 1); car(3.4, -42, 0x8a6bb5);
+    }));
+    stamp('wall', g => {
+      for (let r = 0; r < 3; r++) for (let i = 0; i < 5; i++) add(g, box(0.48, 0.28, 0.42), r === 2 ? SNOW : lam(0xe3e9ff), (i - 2 + (r % 2) * 0.12) * 0.5, 0.14 + r * 0.29);
+    });
+    stamp('lamp', g => {
+      add(g, new THREE.CylinderGeometry(0.045, 0.07, 2.9, 10), DARK, 0, 1.45);
+      add(g, box(0.27, 0.36, 0.27), WARM, 0, 3.05);
+      add(g, new THREE.ConeGeometry(0.27, 0.22, 4), SNOW, 0, 3.33).rotation.y = Math.PI / 4;
+    });
+    stamp('bank', g => { add(g, ball(0.75, 12), SNOW).scale.set(1, 0.6, 2.6); });
+    stamp('ramp', g => {
+      const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.lineTo(3, 0); shape.lineTo(3, 0.75); shape.closePath();
+      const r = add(g, new THREE.ExtrudeGeometry(shape, { depth: 2.4, bevelEnabled: false }), lam(0x8fd0f5));
+      r.rotation.y = W; r.position.set(-1.2, 0, 1.5);
+      for (const a of [-0.6, 0.6]) { const m = add(g, box(0.25, 0.03, 2.6), flat(0xffd27a), a, 0.42, 0); m.rotation.x = 0.245; }
+    });
+    // Low beams with bunting: duck under them.
+    stamp('beam', g => {
+      for (const a of [-1, 1]) { add(g, box(0.35, 2.1, 0.35), WOOD, a * 4.6, 1.05); add(g, ball(0.26, 12), SNOW, a * 4.6, 2.2); }
+      add(g, box(9.2, 0.34, 0.3), lam(0xd8343f), 0, 1.62);
+      add(g, box(9.3, 0.12, 0.4), SNOW, 0, 1.85);
+      for (let i = 0; i < 12; i++) add(g, box(0.36, 0.34, 0.32), lam(0xfff3df), -4.2 + i * 0.764, 1.62).scale.set(0.5, 1.01, 1.02);
+      for (let i = 0; i < 22; i++) add(g, new THREE.ConeGeometry(0.05, 0.2 + 0.1 * (i % 3), 6), lam(0xd8ecff), -4.3 + i * 0.41, 1.36).rotation.x = Math.PI;
+    });
+    for (const [name, color] of [['signGold', 0xffc94d], ['signBlue', 0x58b7ff]]) stamp(name, g => {
+      add(g, box(0.12, 2.2, 0.12), WOOD, 0, 1.1);
+      add(g, box(1.7, 0.9, 0.1), flat(color), 0, 2.4);
+      add(g, box(1.8, 0.12, 0.2), SNOW, 0, 2.9);
+      if (name === 'signGold') { add(g, box(0.44, 0.4, 0.05), flat(0xd8343f), 0, 2.38, 0.07); add(g, box(0.1, 0.42, 0.06), flat(0xffffff), 0, 2.38, 0.08); add(g, box(0.46, 0.1, 0.06), flat(0xffffff), 0, 2.42, 0.08); }
+      else for (const o of [-0.35, 0, 0.35]) for (const d of [-1, 1]) add(g, box(0.09, 0.34, 0.05), flat(0xffffff), o, 2.4 - d * 0.11, 0.08).rotation.z = d * 0.75;
+    });
+    stamp('boost', g => { for (let i = 0; i < 3; i++) for (const d of [-1, 1]) { const m = add(g, box(0.95, 0.04, 0.24), flat(0x58b7ff), d * 0.36, 0.06, 0.8 - i * 0.8); m.rotation.y = -d * 0.6; } });
+    stamp('finish', g => {
+      for (const a of [-1, 1]) { add(g, box(0.5, 4.2, 0.5), lam(0xd8343f), a * 5, 2.1); add(g, ball(0.45, 14), SNOW, a * 5, 4.5); }
+      for (let r = 0; r < 2; r++) for (let i = 0; i < 20; i++) add(g, box(0.5, 0.5, 0.2), flat((i + r) % 2 ? 0xffffff : 0x1c1f33), -4.75 + i * 0.5, 3.4 + r * 0.5);
+    });
+    stamp('sled', g => {
+      for (let i = -1; i <= 1; i++) add(g, box(0.24, 0.05, 1.7), lam(0xc4814e), i * 0.27, 0.2);
+      for (const a of [-1, 1]) {
+        add(g, box(0.06, 0.06, 1.9), lam(0xd8343f), a * 0.36, 0.08);
+        for (let k = 0; k < 6; k++) { const t = k / 5 * 2.3; add(g, box(0.06, 0.06, 0.16), lam(0xd8343f), a * 0.36, 0.3 - Math.cos(t) * 0.22, -0.95 - Math.sin(t) * 0.22).rotation.x = -t; }
+      }
+    });
+    kit.present = [0xd8343f, 0x2f8f6b, 0x4f7fd0].map((c, i) => { stamp(`p${i}`, g => {
+      add(g, box(0.42, 0.36, 0.42), lam(c)); add(g, box(0.44, 0.38, 0.1), flat(0xfff3df)); add(g, box(0.1, 0.38, 0.44), flat(0xfff3df));
+      for (const a of [-1, 1]) add(g, new THREE.TorusGeometry(0.09, 0.03, 6, 12), flat(0xfff3df), a * 0.08, 0.25).rotation.z = a * 0.5;
+    }); return `p${i}`; });
 
-    const ice = add(s, new THREE.CircleGeometry(5.5, 36), lam(0xa9d4f2), -45, 0.03, -22);
-    ice.rotation.x = -W;
-    // The church closes the north end of the street.
-    add(s, box(6, 5, 6), lam(0xcbb3c9), 0, 2.5, -62);
-    add(s, box(2, 9, 2), lam(0xcbb3c9), 0, 4.5, -58.6);
-    add(s, new THREE.ConeGeometry(1.7, 4, 4), SNOW, 0, 11, -58.6).rotation.y = Math.PI / 4;
-    add(s, box(0.8, 1.4, 0.1), WARM, 0, 6.6, -57.55);
-    add(s, box(1.2, 2.2, 0.1), lam(0x7a4a3a), 0, 1.1, -57.55);
-    // Hedges mark the edge of the neighbourhood, with hills beyond them.
-    this.edge = { x0: -57, x1: 57, z0: -56, z1: 7 };
-    for (const [x, z, w, d] of [[0, -57.6, 118, 1.2], [0, 8.4, 118, 1.2], [-58.6, -25, 1.2, 66], [58.6, -25, 1.2, 66]]) {
-      add(s, box(w, 1.5, d), lam(0x2c5a58), x, 0.75, z);
-      add(s, box(w + 0.1, 0.25, d + 0.1), SNOW, x, 1.6, z);
-    }
-    for (let i = 0; i < 12; i++) add(s, ball(20, 18), lam(0x9da9da), Math.sin(i / 12 * 6.283) * 92, -9, -25 + Math.cos(i / 12 * 6.283) * 78);
-
-    for (const [x, z] of [[-3.5, -1], [3.5, -15], [-3.5, -29.5], [3.5, -31], [-3.5, -46], [-12, -18.3], [12, -25.7], [-27, -18.3], [27, -25.7], [-40, -18], [40, -18]]) {
-      add(s, new THREE.CylinderGeometry(0.045, 0.07, 2.9, 10), DARK, x, 1.45, z);
-      add(s, box(0.27, 0.36, 0.27), WARM, x, 3.05, z);
-      add(s, new THREE.ConeGeometry(0.27, 0.22, 4), SNOW, x, 3.33, z).rotation.y = Math.PI / 4;
-      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xffbf66, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-      halo.position.set(x, 3.05, z);
-      halo.scale.setScalar(2.4);
-      s.add(halo);
-      const pool = add(s, new THREE.PlaneGeometry(4.4, 4.4), new THREE.MeshBasicMaterial({ map: this.glow, color: 0xffb45c, transparent: true, opacity: 0.45, depthWrite: false }), x, 0.035, z);
-      pool.rotation.x = -W;
-    }
-    this.bake();
-
-    // The player: a rig that moves through the streets carrying the glass, the camera and the mittens.
+    // The player: a rig that rides the course carrying the glass, the camera, the mittens and the sled.
     this.rig = new THREE.Group();
+    this.rig.rotation.order = 'YXZ';
     this.pane = new THREE.Group();
     this.pane.position.z = -2.6;
-    this.near = new THREE.Group(); // drawn close to the eye, so walls never cover the mittens
-    this.rig.add(this.pane);
+    this.near = new THREE.Group(); // drawn close to the eye, so nothing covers the mittens
+    this.sled = this.make('sled');
+    this.sled.scale.setScalar(1.25);
+    this.sled.position.set(0, 0.12, -2.75);
+    this.rig.add(this.pane, this.sled);
     this.pane.add(this.camera, this.near);
     s.add(this.rig);
     this.hands = [mitten(-1), mitten(1)];
     this.hands.forEach(h => this.near.add(h));
   }
 
-  bake() { // everything that never moves becomes a few big meshes, one set for each 24 metre square
-    this.scene.updateMatrixWorld(true);
-    const squares = {}, p = new THREE.Vector3();
-    this.scene.traverse(o => {
-      if (!o.isMesh || o.material.transparent || o.material.map) return;
-      p.setFromMatrixPosition(o.matrixWorld);
-      (squares[`${Math.floor(p.x / 24)},${Math.floor(p.z / 24)}`] ??= []).push(o);
-    });
-    for (const list of Object.values(squares)) {
-      const made = join(list, o => o.matrixWorld);
-      list.forEach(o => { o.removeFromParent(); o.geometry.dispose(); });
-      made.forEach(m => this.scene.add(m));
-    }
-  }
-
-  // ---- what is in the way ----
-  blocked(x, z, r) {
-    const e = this.edge;
-    if (x < e.x0 + r || x > e.x1 - r || z < e.z0 + r || z > e.z1 - r) return true;
-    return this.solids.some(b => x > b.x0 - r && x < b.x1 + r && z > b.z0 - r && z < b.z1 + r);
-  }
-  slide(p, dx, dz, r) { // move, sliding along walls; returns how far it got
-    const x = p.x, z = p.z;
-    if (!this.blocked(p.x + dx, p.z, r)) p.x += dx;
-    if (!this.blocked(p.x, p.z + dz, r)) p.z += dz;
-    return Math.hypot(p.x - x, p.z - z);
-  }
-  slip(p, angle, step, r) { // as slide, but finds its way around corners instead of stopping dead
-    p.lean ??= 1;
-    for (const off of [0, 0.5, 0.9, 1.3, 1.6]) for (const side of off ? [p.lean, -p.lean] : [1]) {
-      const a = angle + off * side, k = off > 1 ? 0.7 : 1, x = p.x + Math.sin(a) * step * k, z = p.z - Math.cos(a) * step * k;
-      if (this.blocked(x, z, r)) continue;
-      if (off) p.lean = side;
-      p.x = x; p.z = z;
-      return step * k;
-    }
-    return 0;
-  }
-  clear(a, b) { // is there a straight line from a to b?
-    const dx = b.x - a.x, dz = b.z - a.z;
-    return !this.solids.some(s => {
-      let t0 = 0, t1 = 1;
-      for (const [o, d, lo, hi] of [[a.x, dx, s.x0, s.x1], [a.z, dz, s.z0, s.z1]]) {
-        if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) return false; continue; }
-        const u = (lo - o) / d, v = (hi - o) / d;
-        t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
-      }
-      return t0 < t1 && Math.min(a.y + (b.y - a.y) * t0, a.y + (b.y - a.y) * t1) < s.h;
-    });
-  }
-  inside(p) { return this.solids.some(b => p.y < b.h && p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1); }
-
-  newPresent(i) {
-    const g = new THREE.Group(), c = [0xd8343f, 0x2f8f6b, 0x4f7fd0, 0xe0a63c][i % 4], glow = c => ({ emissive: c, emissiveIntensity: 0.35 });
-    add(g, box(0.5, 0.42, 0.5), lam(c, glow(c)));
-    for (const w of [[0.52, 0.44, 0.1], [0.1, 0.44, 0.52]]) add(g, box(...w), lam(0xfff3df, glow(0xfff3df)));
-    for (const a of [-1, 1]) add(g, new THREE.TorusGeometry(0.1, 0.035, 8, 14), lam(0xfff3df), a * 0.09, 0.28).rotation.z = a * 0.5;
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color: 0xffd27a, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
-    halo.scale.setScalar(1.25);
-    halo.position.y = 0.1;
-    g.add(halo);
-    this.scene.add(g);
+  make(name) { // a copy of a ready-made piece, sharing its geometry
+    const g = new THREE.Group();
+    for (const m of this.kit[name]) g.add(new THREE.Mesh(m.geometry, m.material));
     return g;
+  }
+  halo(size, color = 0xffd27a, opacity = 0.6) {
+    const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glow, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
+    h.scale.setScalar(size);
+    return h;
   }
 
   newSnowman() {
@@ -454,11 +384,11 @@ export class Street {
     const n = 0.08, k = n / e.z, c = this.camera;
     c.position.set(e.x, e.y, e.z);
     c.projectionMatrix.makePerspective((-this.winW / 2 - e.x) * k, (this.winW / 2 - e.x) * k,
-      (this.winY + this.winH / 2 - e.y) * k, (this.winY - this.winH / 2 - e.y) * k, n, 130);
+      (this.winY + this.winH / 2 - e.y) * k, (this.winY - this.winH / 2 - e.y) * k, n, 175);
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
     this.near.scale.setScalar(0.12);
     this.near.position.set(e.x, e.y, e.z).multiplyScalar(0.88);
-    this.sky.position.set(this.rig.position.x, 28, this.rig.position.z);
+    this.sky.position.set(this.rig.position.x, this.rig.position.y + 38, this.rig.position.z);
   }
 
   update(dt, time) {
@@ -468,7 +398,7 @@ export class Street {
       if (f.y < 0) f.y += 7;
       // The snow falls in a box that follows the player.
       const wrap = (v, c) => c - 10 + (((v - c) % 20) + 20) % 20;
-      p.setXYZ(i, wrap(f.x, this.rig.position.x) + Math.sin(time * 0.7 + f.p) * 0.2, f.y, wrap(f.z, this.rig.position.z));
+      p.setXYZ(i, wrap(f.x, this.rig.position.x) + Math.sin(time * 0.7 + f.p) * 0.2, f.y + this.rig.position.y - 0.5, wrap(f.z, this.rig.position.z));
     });
     p.needsUpdate = true;
     for (const f of this.puffs) if (f.life > 0) {

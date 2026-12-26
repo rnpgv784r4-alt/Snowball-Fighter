@@ -1,32 +1,32 @@
-import { Street, THREE, HAND_Z } from './scene.js?v=5';
-import { Snowman, HOMES } from './snowmen.js?v=5';
-import { Tracker } from './tracker.js?v=5';
+import { Street, THREE, HAND_Z } from './scene.js?v=6';
+import { Rival } from './snowmen.js?v=6';
+import { Course, LENGTH } from './course.js?v=6';
+import { Tracker } from './tracker.js?v=6';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const ROUND = 120, STAND = 2.6, EYE = 1.5;     // seconds; metres from the glass; eye height
+const STAND = 2.6, EYE = 1.5;     // metres from the glass; eye height
 const SWAT_REACH = 0.32, SWAT_DEPTH = 1.1;    // forgiving on purpose: fast hands blur
 const DELAYS = [0, 100, 180, 260, 340];       // ms the TV picture may lag behind the phone
 const HEAD_R = 0.3, CHEST_R = 0.32;
-// A step in the room moves you further in the street, so the change of view is easy to notice.
-const SHIFT_X = 1.4, SHIFT_Y = 1.2;
-const TOP_SPEED = 5, TOP_SPIN = 1.75;            // metres and radians a second
-const TWIST_FROM = 0.2, TWIST_FULL = 0.65;       // radians of shoulder turn: ignored below, full steering above
+const STEP = 0.5;                               // metres of leaning or stepping that reach the road's edge
+const SWING = 1.9;                              // metres a second: a hand moving faster than this throws
 
 const street = new Street($('view'));
-const foes = HOMES.map(p => new Snowman(street, p));
+const course = new Course(street);
+const foes = [95, 380, 640].map(from => new Rival(street, course, from));
 const tracker = new Tracker($('video'));
 const eye = { x: 0, y: EYE, z: STAND };
-const moved = { x: 0, y: 0 }; // the extra shift, which the whole body shares
 const chest = { x: 0, y: EYE - 0.38 };
 const hands = [0, 1].map(() => ({ x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0, on: false, high: -1e9, threw: -1e9 }));
-const me = { x: 0, z: 3, turn: 0, speed: 0, spin: 0, stun: 0, steps: 0, head: new THREE.Vector3(0, EYE, 3), chest: new THREE.Vector3() };
-const steer = { run: 0, turn: 0 }, stick = { on: false, x: 0, y: 0 }, keys = {};
+// me is the player's sled: s metres down the run, u to the right of the middle, v its speed, air its height in a jump.
+const me = { s: 0, u: 0, v: 0, du: 0, air: 0, vy: 0, boost: 0, safe: 0, shake: 0, low: -1e9, head: new THREE.Vector3(), chest: new THREE.Vector3() };
+const body = { side: 0, up: 0 }, stick = { on: false, duck: false, x: 0 }, keys = {};
 const finger = { x: 0.35, y: 1.2, vx: 0, vy: 0, t: 0, down: false };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let phase = 'intro', input = 'none', balls = [], held = 0, last = performance.now(), slow = 0;
-let round, taught = false, tv = false, lag = 0, toolsUntil = 0;
+let round, tv = false, lag = 0, toolsUntil = 0;
 
 // ---------- sound ----------
 let audio;
@@ -54,6 +54,21 @@ function note(freq, length, at = 0) {
   g.gain.exponentialRampToValueAtTime(0.001, t + length);
   o.connect(g).connect(audio.destination);
   o.start(t); o.stop(t + length);
+}
+
+let rush; // the sound of the wind, louder the faster you go
+function wind(v) {
+  if (!audio || audio.state !== 'running') return;
+  if (!rush) {
+    const n = audio.sampleRate * 2, buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0), src = audio.createBufferSource();
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    rush = { f: audio.createBiquadFilter(), g: audio.createGain() };
+    src.buffer = buf; src.loop = true; rush.f.type = 'bandpass'; rush.f.Q.value = 0.6; rush.g.gain.value = 0;
+    src.connect(rush.f).connect(rush.g).connect(audio.destination);
+    src.start();
+  }
+  rush.g.gain.setTargetAtTime(phase === 'play' ? Math.min(0.16, v * 0.008) : 0, audio.currentTime, 0.15);
+  rush.f.frequency.setTargetAtTime(250 + v * 45, audio.currentTime, 0.15);
 }
 
 // ---------- screens ----------
@@ -164,21 +179,21 @@ function startTouch() { unlockSound(); input = 'touch'; tv = false; document.bod
 function startRound() {
   balls.forEach(b => street.remove(b.mesh));
   balls = [];
-  round = { left: ROUND, ready: 3.2, score: 0, dodged: 0, swatted: 0, returned: 0, smashed: 0, sneaked: 0, presents: 0, thrown: 0, hit: 0, ran: 0, turned: 0, beep: 4, lesson: taught ? 0 : 1, since: 0 };
-  Object.assign(me, { x: 0, z: 3, turn: 0, speed: 0, spin: 0, stun: 0 });
-  presents.forEach(g => { g.x = g.z = 1e3; });
-  presents.forEach(g => putPresent(g, true));
+  round = { time: 0, ready: 3.2, score: 0, dodged: 0, swatted: 0, smashed: 0, presents: 0, thrown: 0, hit: 0, crashes: 0, jumps: 0, row: 0, home: 0, beep: 4 };
+  Object.assign(me, { s: 0, u: 0, v: 0, du: 0, air: 0, vy: 0, boost: 0, safe: 0, shake: 0, low: -1e9 });
+  course.build(); // a new run every time
   foes.forEach(f => f.reset());
   field.quiet = 0;
   $('score').textContent = '0';
-  $('clock').textContent = ROUND;
+  $('clock').textContent = '0';
   show('play');
 }
 
 function endRound() {
   const r = round;
   $('rtitle').textContent = `${r.score} points`;
-  $('rtext').textContent = `You smashed ${r.smashed} ${r.smashed === 1 ? 'snowman' : 'snowmen'} (${r.sneaked} from behind), collected ${r.presents} ${r.presents === 1 ? 'present' : 'presents'} and ran ${Math.round(r.ran)} metres. They got you ${r.hit} ${r.hit === 1 ? 'time' : 'times'}.`;
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  $('rtext').textContent = `You reached the bottom in ${Math.round(r.home)} seconds, with ${n(r.presents, 'present', 'presents')} and ${n(r.smashed, 'smashed snowman', 'smashed snowmen')}. You crashed ${n(r.crashes, 'time', 'times')} and they got you ${n(r.hit, 'time', 'times')}.`;
   $('rstats').textContent = input === 'camera'
     ? `Tracking: ${Math.round(tracker.rate)} times a second, ${Math.round(tracker.cost)} ms each (${tracker.mode}). Allowed for ${Math.round(lag * 1000)} ms of TV delay.` : 'Played with a finger, no tracking.';
   $('again').hidden = input !== 'camera';
@@ -187,11 +202,11 @@ function endRound() {
 }
 
 // ---------- reading the player ----------
-// me is where the player is in the neighbourhood. turn is the way they face: 0 is north, right is positive.
+// body is how far the player has moved from the middle, in metres: side is to the right, up is above standing height.
 function readTouch(dt, now) {
-  const k = keys;
-  steer.run = Math.max(stick.on ? clamp(-stick.y, 0, 1) : 0, k.ArrowUp || k.KeyW ? 1 : 0);
-  steer.turn = clamp((stick.on ? stick.x : 0) + (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0), -1, 1);
+  const k = keys, on = stick.on ? stick.x : (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0);
+  body.side += (on * STEP - body.side) * (1 - Math.exp(-dt * 9));
+  body.up += ((stick.duck || k.ArrowDown || k.KeyS ? -0.5 : 0) - body.up) * (1 - Math.exp(-dt * 12));
   if (now - finger.t > 80) finger.vx = finger.vy = 0;
   const h = hands[1];
   h.px = h.x; h.py = h.y; h.x = finger.x; h.y = finger.y; h.vx = finger.vx; h.vy = finger.vy;
@@ -200,73 +215,65 @@ function readTouch(dt, now) {
 }
 
 function follow(dt, now) {
-  let tx = 0, ty = EYE, tz = STAND;
-  steer.run = steer.turn = 0;
+  let tz = STAND;
   if (input === 'camera') {
     tracker.poll(now);
     const z = tracker.zero;
     if (!z) return;
     const seen = tracker.visible(now);
     if (seen) {
-      steer.run = tracker.running(now);
-      const twist = tracker.twist - tracker.twistZero, much = clamp((Math.abs(twist) - TWIST_FROM) / (TWIST_FULL - TWIST_FROM), 0, 1);
-      steer.turn = Math.sign(twist) * much;
-      // People drift while they run in place, so the middle follows them slowly.
-      const ease = 1 - Math.exp(-dt / (steer.run ? 2.5 : 9));
-      z.x += (tracker.head.x - z.x) * ease;
-      z.scale += (tracker.scale - z.scale) * ease;
-      moved.x = (tracker.head.x - z.x) * (SHIFT_X - 1);
-      moved.y = (tracker.head.y - z.y) * (SHIFT_Y - 1);
-      tx = tracker.head.x - z.x + moved.x; ty = EYE + tracker.head.y - z.y + moved.y;
-      tz = STAND + clamp(STAND * z.scale / tracker.scale - STAND, -0.5, 0.5);
-      chest.x = tracker.chest.x - z.x + moved.x; chest.y = EYE + tracker.chest.y - z.y + moved.y;
-    } else { tx = eye.x; ty = eye.y; tz = eye.z; }
+      body.side = tracker.head.x - z.x; body.up = tracker.head.y - z.y;
+      tz = STAND + clamp(STAND * z.scale / tracker.scale - STAND, -0.4, 0.4);
+      chest.x = tracker.chest.x - tracker.head.x; chest.y = tracker.chest.y - tracker.head.y;
+    }
     hands.forEach((h, i) => {
       const s = tracker.hands[i];
       h.on = seen && now - s.seen < 300;
       // Look slightly ahead to hide some of the camera's delay, and a little of the TV's.
       const ahead = 0.035 + Math.min(0.06, lag * 0.3);
-      const gx = s.p.x - z.x + moved.x + s.vx * ahead, gy = EYE + s.p.y - z.y + moved.y + s.vy * ahead;
+      // Hands are kept relative to the head, because the sled already carries the body sideways.
+      const gx = eye.x + s.p.x - tracker.head.x + s.vx * ahead, gy = eye.y + s.p.y - tracker.head.y + s.vy * ahead;
       h.px = h.x; h.py = h.y;
       const k = 1 - Math.exp(-dt * 38);
       h.x += (gx - h.x) * k; h.y += (gy - h.y) * k;
-      h.vx = s.vx; h.vy = s.vy;
+      h.vx = s.vx - tracker.head.vx; h.vy = s.vy - tracker.head.vy;
     });
-  } else if (input === 'touch') {
-    readTouch(dt, now);
-    chest.x = 0; chest.y = EYE - 0.38;
-  } else if (!calm) {
-    tx = Math.sin(now / 2300) * 0.4;
-  }
-  const k = 1 - Math.exp(-dt * 24);
-  eye.x += (clamp(tx, -1.1, 1.1) - eye.x) * k;
-  eye.y += (clamp(ty, 0.6, 2.1) - eye.y) * k;
-  eye.z += (clamp(tz, 2, 3.2) - eye.z) * k;
+  } else if (input === 'touch') readTouch(dt, now);
+  else if (!calm) body.side = Math.sin(now / 1900) * 0.25;
+  const k = 1 - Math.exp(-dt * 20);
+  eye.x += (clamp(body.side * 0.7, -0.5, 0.5) - eye.x) * k;
+  eye.y += (EYE + clamp(body.up * 1.2, -0.75, 0.4) - eye.y) * k;
+  eye.z += (tz - eye.z) * k;
 }
 
-function walk(dt) {
-  const free = phase === 'play' && round.ready <= 0 && $('turn').hidden && tracked(last);
-  const k = 1 - Math.exp(-dt * 7);
-  me.speed += ((free ? steer.run * TOP_SPEED * (me.stun > 0 ? 0.4 : 1) : 0) - me.speed) * k;
-  me.spin += ((free ? steer.turn * TOP_SPIN : 0) - me.spin) * k;
-  me.stun = Math.max(0, me.stun - dt);
-  me.turn += me.spin * dt;
-  if (me.speed > 0.05) {
-    const went = street.slip(me, me.turn, me.speed * dt, 0.5);
-    me.steps += went; round.ran += went;
-    if (me.steps > 1.15) { me.steps = 0; noise(1500, 0.07, 0.22, 0.6); }
+function ride(dt) {
+  const going = phase === 'play' && round.ready <= 0 && $('turn').hidden && tracked(last), done = round && me.s > LENGTH;
+  const top = !going ? 0 : done ? 0 : 10.5 + 4 * field.pace + (me.boost > 0 ? 5.5 : 0);
+  // The hill pulls you back up to speed after a crash; stopping is quicker.
+  me.v += clamp(top - me.v, -16 * dt, (me.boost > 0 ? 14 : 5) * dt);
+  me.boost = Math.max(0, me.boost - dt); me.safe = Math.max(0, me.safe - dt);
+  if (phase === 'play') me.s += me.v * dt;
+  // Where you stand is where the sled goes: one step to the side reaches the edge of the road.
+  const half = course.half(me.s), want = clamp(body.side / STEP, -1, 1) * half, was = me.u;
+  if (going || done) me.u += clamp((want - me.u) * (1 - Math.exp(-dt * 8)), -11 * dt, 11 * dt);
+  me.du += ((me.u - was) / dt - me.du) * (1 - Math.exp(-dt * 9));
+  if (me.air > 0 || me.vy > 0) {
+    me.vy -= 9.5 * dt; me.air += me.vy * dt;
+    if (me.air <= 0) { me.air = me.vy = 0; noise(300, 0.25, 0.6, 0.5); street.puff(me.head.clone().setY(me.head.y - 1.2), 18, 2.5, 0.09); }
   }
-  round && (round.turned += Math.abs(me.spin) * dt);
-  street.rig.position.set(me.x, 0, me.z);
-  street.rig.rotation.y = -me.turn;
-  // Leaning must not push the view through a wall.
-  for (let i = 0; i < 4; i++) {
-    street.rig.updateMatrixWorld(true);
-    street.pane.localToWorld(me.head.set(eye.x, eye.y, eye.z));
-    if (!street.blocked(me.head.x, me.head.z, 0.15)) break;
-    eye.x *= 0.6; eye.z += (STAND - eye.z) * 0.4;
+  const p = course.at(me.s), rig = street.rig;
+  course.world(me.s, me.u, me.air, rig.position);
+  rig.rotation.set(Math.atan(p.slope) * 0.8 + me.vy * 0.02, -p.dir - clamp(me.du * 0.012, -0.1, 0.1), clamp(-me.du * 0.022, -0.16, 0.16) + Math.sin(last / 45) * me.shake * 0.05);
+  me.shake = Math.max(0, me.shake - dt * 2);
+  street.sled.rotation.set(0, -clamp(me.du * 0.05, -0.35, 0.35), 0);
+  rig.updateMatrixWorld(true);
+  street.pane.localToWorld(me.head.set(eye.x, eye.y, eye.z));
+  street.pane.localToWorld(me.chest.set(eye.x + chest.x, eye.y + chest.y, eye.z));
+  course.show(me.s);
+  if (phase === 'play' && me.v > 4 && Math.random() < dt * 30 && !me.air) { // spray from the runners
+    course.world(me.s + 3.2, me.u + (Math.random() < 0.5 ? -0.55 : 0.55), 0.15, spray); street.puff(spray, 1, 0.8, 0.05);
   }
-  street.pane.localToWorld(me.chest.set(chest.x, chest.y, eye.z));
+  wind(me.v);
 }
 
 function drawHands() {
@@ -305,49 +312,67 @@ function setupStep(dt, now) {
   if (held > 1.4) { tracker.center(); hands.forEach(h => { h.x = 0; h.y = 1; }); startRound(); }
 }
 
-// ---------- the fight ----------
-const bearing = p => { // how far to the side something is, 0 being straight ahead
-  const a = Math.atan2(p.x - me.x, -(p.z - me.z)) - me.turn;
-  return Math.atan2(Math.sin(a), Math.cos(a));
-};
+// ---------- what the sled meets ----------
+function meet() {
+  // The player steers by the picture on the TV, so judge them where they can see they are.
+  const s = me.s - me.v * lag;
+  me.low = eye.y < EYE - 0.17 ? last : me.low;
+  for (const t of course.things) {
+    if (t.met || s < t.s - t.len - 0.3) continue;
+    const across = Math.abs(t.u - me.u);
+    if (s > t.s + t.len + 0.6) { t.met = true; if (t.kind === 'beam' && !t.bonk) { points(3); call('Nice duck!'); note(660, 0.15); } continue; }
+    if (t.kind === 'present') {
+      if (across < t.w + 0.35 && Math.abs(me.air + 0.75 - t.y) < 1) {
+        t.met = true; t.mesh.visible = false; round.presents++; round.row++; points(2);
+        note(523 * 2 ** ([0, 2, 4, 7, 9][round.row % 5] / 12), 0.18);
+        course.world(t.s + 1.5, t.u, t.y, spray); street.puff(spray, 8, 1.6, 0.05);
+      } else if (across > t.w + 0.35) round.row = 0;
+    } else if (t.kind === 'boost') {
+      if (across < t.w && !me.air) { t.met = true; me.boost = 1.5; points(3); call('Boost!'); noise(400, 0.6, 0.6, 5); }
+    } else if (t.kind === 'ramp') {
+      if (across < t.w + 0.2 && !me.air && s > t.s) { t.met = true; me.vy = 4.4; me.air = 0.3; round.jumps++; points(5); call('Jump!'); note(440, 0.12); note(660, 0.2, 0.08); }
+    } else if (t.kind === 'beam') {
+      if (last - me.low > 380 && s > t.s && !t.bonk) { t.bonk = true; crash('Duck!'); }
+    } else if (across < t.w + 0.3 && me.air < t.h - 0.3 && me.safe <= 0) { t.met = true; crash('Crash!'); }
+  }
+}
+function crash(text) {
+  round.crashes++; round.row = 0;
+  me.v = Math.min(me.v, 4); me.boost = 0; me.safe = 1.3; me.shake = 1; field.quiet = -1;
+  street.splat(clamp(eye.x, -0.5, 0.5), eye.y - 0.1);
+  call(text, 900);
+  noise(160, 0.5, 1, 0.5);
+}
 
+// ---------- the fight ----------
+// Snowballs fly in the run's own terms: ahead is metres in front of the player, u is across the road, y is height.
 function throwBall(foe) {
-  const mesh = street.newBall(), from = new THREE.Vector3();
-  foe.look.held.getWorldPosition(from);
-  // He aims at where you are now, and never low: keep running and he misses, or duck behind a wall.
-  const to = me.head.clone();
-  to.y = Math.max(to.y - (Math.random() < 0.3 ? 0.3 : 0), EYE - 0.2);
-  mesh.position.copy(from);
-  balls.push({ foe, mesh, from, to, t: 0, time: clamp(from.distanceTo(to) / (7.5 + 2 * field.pace), 0.75, 1.9), arc: 0.4 + Math.random() * 0.3, close: 9, state: 'in' });
+  const mesh = street.newBall(), y = 1.95;
+  // He aims at where you are now: change your line and he misses.
+  balls.push({ foe, mesh, ahead: foe.gap, u: foe.u, y, u1: me.u + eye.x * 0.6, y1: EYE + me.air - (Math.random() < 0.3 ? 0.3 : 0), t: 0, time: clamp(foe.gap / 9, 0.95, 1.6), arc: 0.4 + Math.random() * 0.4, close: 9, state: 'in' });
   noise(700, 0.25, 0.35, 2.4);
 }
 
 function throwMine(h) {
-  if (last - h.threw < 420) return;
+  if (last - h.threw < 450) return;
   h.threw = last;
-  const mesh = street.newBall(), from = street.pane.localToWorld(new THREE.Vector3(eye.x + (h.x - eye.x) * 0.3, eye.y + (h.y - eye.y) * 0.3, eye.z - 0.7));
-  // Helps your aim: picks whoever is nearest the middle of the view.
-  const foe = foes.filter(f => f.up && f.far < 22 && Math.abs(bearing(f)) < 0.4 && f.sees(me)).sort((a, b) => Math.abs(bearing(a)) + a.far * 0.012 - Math.abs(bearing(b)) - b.far * 0.012)[0];
-  const to = foe ? foe.chest(new THREE.Vector3()) : new THREE.Vector3(me.x + Math.sin(me.turn) * 15, 0.1, me.z - Math.cos(me.turn) * 15);
-  mesh.position.copy(from);
-  balls.push({ foe, mesh, from, to, t: 0, time: clamp(from.distanceTo(to) / 15, 0.22, 1.2), arc: 0.35, state: 'mine' });
+  const mesh = street.newBall();
+  // It flies straight ahead, so line up behind a snowman to hit him.
+  const foe = foes.filter(f => f.up && f.gap < 34 && Math.abs(f.u - me.u) < 1.7).sort((a, b) => a.gap - b.gap)[0];
+  const ahead = foe ? foe.gap : 26;
+  balls.push({ foe, mesh, ahead: 0.7, u: me.u + (h.x - eye.x) * 0.4, y: h.y + me.air, u1: foe ? foe.u : me.u, y1: foe ? 1.4 : 0.2, far: ahead, t: 0, time: clamp(ahead / 26, 0.25, 1), arc: 0.4, state: 'mine' });
   round.thrown++;
   noise(900, 0.2, 0.5, 2.2);
 }
 
-function watchThrows(now) { // a hand that was up by the head and comes down fast is a throw
+function watchThrows() { // any quick swing throws, whichever way it goes
   if (input !== 'camera') return;
-  for (const h of hands) {
-    if (!h.on) { h.high = -1e9; continue; }
-    if (h.y > eye.y - 0.12) h.high = now;
-    else if (now - h.high < 320 && h.vy < -1.5) { h.high = -1e9; throwMine(h); }
-  }
+  for (const h of hands) if (h.on && Math.hypot(h.vx, h.vy) > SWING && balls.every(b => b.state !== 'in' || b.t * b.time < b.time - 0.45)) throwMine(h);
 }
 
 function place(b, t, out) { // where an incoming ball is; t passes 1 as it flies on behind the player
-  out.lerpVectors(b.from, b.to, t);
-  if (t < 1) out.y += 6.75 * t * (1 - t) ** 2 * b.arc; // peaks early, so it is level by the time you can swat it
-  return out;
+  const y = b.y + (b.y1 - b.y) * t + (t < 1 ? 6.75 * t * (1 - t) ** 2 * b.arc : 0);
+  return course.world(me.s + b.ahead * (1 - t), b.u + (b.u1 - b.u) * t, y, out);
 }
 function onScreen(p) { // where the ball appears to be, measured at the mittens' distance
   const k = (eye.z - HAND_Z) / Math.max(0.2, eye.z - p.z);
@@ -360,41 +385,38 @@ function gap(px, py, h) { // distance to the path the hand swept since the last 
 }
 function points(n) { round.score += n; $('score').textContent = round.score; }
 
-const shown = new THREE.Vector3(), local = new THREE.Vector3();
+const shown = new THREE.Vector3(), local = new THREE.Vector3(), spray = new THREE.Vector3();
 function moveBalls(dt) {
   for (const b of balls) {
     const p = b.mesh.position;
     if (b.state === 'in') {
       b.t += dt / b.time;
       place(b, b.t, p);
-      // The player reacts to the picture on the TV, so judge them against the ball they can see.
-      const late = b.t - lag / b.time;
+      const late = b.t - lag / b.time; // again, the ball as the TV shows it
       place(b, Math.max(0, late), shown);
       if (b.t < 1 && Math.random() < dt * 25) street.puff(p, 1, 0.2, 0.03);
-      if (late > 0.05 && street.inside(shown)) { street.puff(shown, 16, 1.6, 0.07); noise(420, 0.15, 0.3, 0.5); b.state = 'done'; continue; }
       street.pane.worldToLocal(local.copy(shown));
       if (Math.abs(local.z - HAND_Z) < SWAT_DEPTH) {
         const [sx, sy] = onScreen(local), h = hands.find(h => h.on && gap(sx, sy, h) < SWAT_REACH);
-        if (h) { p.copy(shown); swat(b, h); continue; }
+        if (h) { swat(b, h, Math.max(0, late)); continue; }
       }
       const near = Math.min(shown.distanceTo(me.head) - HEAD_R, shown.distanceTo(me.chest) - CHEST_R);
       b.close = Math.min(b.close, near);
       if (near < 0) {
         b.state = 'done';
-        round.hit++; me.stun = 0.6; field.quiet = -1; // a moment to recover
+        round.hit++; round.row = 0; field.quiet = -1; me.v *= 0.7;
         street.splat(clamp(eye.x, -street.winW * 0.3, street.winW * 0.3), clamp(eye.y, street.winY - street.winH * 0.25, street.winY + street.winH * 0.25));
         call('Splat!');
         noise(380, 0.4, 0.9, 0.4);
-      } else if (late > 1.3) {
+      } else if (late > 1.25) {
         b.state = 'done';
-        if (b.close < 1.6) { round.dodged++; points(1); call('Dodged!'); note(660, 0.15); }
+        if (b.close < 2.5) { round.dodged++; points(1); call('Dodged!'); note(660, 0.15); }
       }
     } else if (b.state === 'mine') {
       b.t += dt / b.time;
-      if (b.foe?.up) b.foe.chest(b.to);
-      p.lerpVectors(b.from, b.to, Math.min(1, b.t));
-      p.y += Math.sin(Math.min(1, b.t) * Math.PI) * b.arc;
-      if (b.t > 0.12 && b.t < 0.95 && street.inside(p)) { b.state = 'done'; street.puff(p, 16, 1.6, 0.07); noise(420, 0.15, 0.4, 0.5); continue; }
+      if (b.foe?.up) { b.far = b.foe.gap; b.u1 = b.foe.u; }
+      const t = Math.min(1, b.t);
+      course.world(me.s + b.ahead + (b.far - b.ahead) * t, b.u + (b.u1 - b.u) * t, b.y + (b.y1 - b.y) * t + Math.sin(t * Math.PI) * b.arc, p);
       if (b.t >= 1) {
         b.state = 'done';
         street.puff(p, 22, 2, 0.08);
@@ -404,93 +426,58 @@ function moveBalls(dt) {
     } else if (b.state === 'fall') {
       b.v.y -= 7 * dt;
       p.addScaledVector(b.v, dt);
-      if (p.y < 0.1) { street.puff(p, 8, 1); b.state = 'done'; }
+      if ((b.t += dt) > 0.5) b.state = 'done';
     }
   }
   balls = balls.filter(b => b.state !== 'done' || street.remove(b.mesh));
 }
 
 function land(foe, p) {
-  round.returned++;
-  const what = foe.hit(me);
-  if (what === 'hit') { points(3); note(523, 0.15); call(foe.hits === 1 ? 'Hit! Two more' : 'Hit! One more', 800); return; }
-  round.smashed++; points(what === 'back' ? 20 : 10);
-  if (what === 'back') round.sneaked++;
+  points(3); note(523, 0.15);
+  if (!foe.hit()) { call(foe.hits === 1 ? 'Hit! Two more' : 'Hit! One more', 800); return; }
+  round.smashed++; points(15);
   street.puff(p, 40, 3.5, 0.12);
-  call(what === 'back' ? 'Sneak attack!' : 'Smashed!', 1100);
+  call('Smashed!', 1100);
   noise(220, 0.7, 1, 0.4); note(784, 0.2, 0.1); note(1047, 0.35, 0.2);
 }
 
-function swat(b, h) {
-  const p = b.mesh.position, speed = Math.hypot(h.vx, h.vy);
+function swat(b, h, t) {
   round.swatted++; points(2);
-  street.puff(p, 14, 1.6, 0.05);
+  place(b, t, b.mesh.position);
+  street.puff(b.mesh.position, 14, 1.6, 0.05);
   noise(1100, 0.16, 1, 0.5);
-  h.high = -1e9; // this swing was a swat, not a throw
-  if (speed > 1.1 && b.foe.up) { // a real swing sends it home
-    b.state = 'mine'; b.t = 0; b.time = 0.55; b.arc = 0.5; b.from = p.clone(); b.to = b.foe.chest(new THREE.Vector3());
+  h.threw = last; // this swing was a swat, not a throw
+  if (Math.hypot(h.vx, h.vy) > 1 && b.foe.up) { // a real swing sends it home
+    Object.assign(b, { state: 'mine', u: b.u + (b.u1 - b.u) * t, y: h.y + me.air, ahead: b.ahead * (1 - t), far: b.foe.gap, u1: b.foe.u, y1: 1.4, t: 0, time: 0.5, arc: 0.5 });
   } else {
-    b.state = 'fall';
-    b.v = new THREE.Vector3((Math.random() - 0.5) * 2, 1.2, (Math.random() - 0.5) * 2);
+    b.state = 'fall'; b.t = 0;
+    b.v = new THREE.Vector3((Math.random() - 0.5) * 3, 1.5, (Math.random() - 0.5) * 3);
     call('Blocked!');
   }
 }
 
 const field = { // what the snowmen need to know about the game
-  me, bearing, throwBall(foe) { throwBall(foe); this.quiet = 0; }, playing: false, pace: 0, quiet: 0,
-  // Only snowmen you can see may throw, one at a time, so nothing hits you from nowhere.
-  mayThrow(foe) {
-    if (round.left < 2 || Math.abs(bearing(foe)) > 0.52 || foes.some(f => f.wind > 0) || balls.filter(b => b.state === 'in').length > 1) return false;
-    return this.quiet > (foe.fresh ? 0.5 : 1 - 0.4 * this.pace);
+  me, length: LENGTH, throwBall(foe) { throwBall(foe); this.quiet = 0; }, playing: false, pace: 0, quiet: 0,
+  mayThrow() { // one at a time, and never while you are busy with a beam
+    if (me.s > LENGTH - 40 || foes.some(f => f.wind > 0) || balls.some(b => b.state === 'in')) return false;
+    if (course.things.some(t => t.kind === 'beam' && t.s > me.s && t.s < me.s + 34)) return false;
+    return this.quiet > 0.9 - 0.4 * this.pace;
   },
-  spotted() { call('Look out!'); note(330, 0.12); note(247, 0.2, 0.1); },
+  spotted() { call(round.thrown ? 'Look out!' : 'Swing a hand to throw!', round.thrown ? 700 : 2200); note(330, 0.12); note(247, 0.2, 0.1); },
 };
 function moveFoes(dt, now) {
-  field.playing = phase === 'play' && round.ready <= 0 && !round.lesson && !!tracked(now) && $('turn').hidden;
-  field.pace = round ? 1 - Math.max(0, round.left) / ROUND : 0;
+  field.playing = phase === 'play' && round.ready <= 0 && !!tracked(now) && $('turn').hidden;
+  field.pace = clamp(me.s / LENGTH, 0, 1);
   if (field.playing) field.quiet += dt;
   foes.forEach(f => f.update(dt, now, field));
 }
 
-// ---------- presents ----------
-const SPOTS = [[0, -8], [-7.9, -8.5], [2.2, -20], [-11.5, -12], [11.5, -31], [-30, -22], [32, -22], [-45, -22], [46, -26.5], [0, -34], [-7.9, -45.2], [7.9, -37], [0, -53], [-52, -32], [53, -31], [19.5, -21], [-12, -46], [12, -9]];
-const presents = [0, 1, 2, 3, 4, 5].map(i => ({ mesh: street.newPresent(i), x: 0, z: 0 }));
-function putPresent(g, first) {
-  const free = SPOTS.filter(([x, z]) => !presents.some(q => q !== g && q.x === x && q.z === z) && Math.hypot(x - me.x, z - me.z) > (first ? 5 : 9));
-  // Mostly close by, so there is always something to run for.
-  free.sort((a, b) => Math.hypot(a[0] - me.x, a[1] - me.z) - Math.hypot(b[0] - me.x, b[1] - me.z));
-  [g.x, g.z] = free[Math.floor(Math.random() ** 1.6 * free.length)];
-}
-function movePresents(now) {
-  for (const g of presents) {
-    g.mesh.position.set(g.x, 0.55 + Math.sin(now / 400 + g.x) * 0.1, g.z);
-    g.mesh.rotation.y = now / 900;
-    if (phase === 'play' && Math.hypot(g.x - me.x, g.z - me.z) < 1.3) {
-      round.presents++; points(5); call('Present! +5');
-      [659, 880, 1175].forEach((f, i) => note(f, 0.2, i * 0.07));
-      street.puff(g.mesh.position, 20, 2, 0.06);
-      putPresent(g);
-    }
-  }
-}
-
-// ---------- the little map ----------
-function drawMap() {
-  const c = $('map'), g = c.getContext('2d'), R = c.width / 2, reach = 26;
-  g.clearRect(0, 0, c.width, c.width);
-  g.save();
-  g.beginPath(); g.arc(R, R, R - 3, 0, 7); g.fillStyle = 'rgba(17,25,58,.55)'; g.fill(); g.clip();
-  g.translate(R, R * 1.25);
-  g.rotate(-me.turn);
-  g.scale(R / reach, R / reach);
-  g.translate(-me.x, -me.z);
-  g.fillStyle = 'rgba(255,255,255,.3)';
-  for (const b of street.solids) if (Math.abs(b.x0 - me.x) < 40 && Math.abs(b.z0 - me.z) < 40) g.fillRect(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0);
-  const dot = (x, z, r, color) => { g.beginPath(); g.arc(x, z, r, 0, 7); g.fillStyle = color; g.fill(); };
-  presents.forEach(p => dot(p.x, p.z, 1.3, '#ffd27a'));
-  foes.forEach(f => { if (f.awake) dot(f.x, f.z, 1.7, '#ff5a55'); });
-  g.restore();
-  g.beginPath(); g.moveTo(R, R * 1.25 - 11); g.lineTo(R + 8, R * 1.25 + 8); g.lineTo(R - 8, R * 1.25 + 8); g.fillStyle = '#fff'; g.fill();
+function hints() { // teach each move just before it is first needed
+  const s = me.s, next = course.things.find(t => t.kind === 'beam' && t.s > s);
+  if (!round.told && s > 3) { round.told = 1; call(input === 'touch' ? 'Slide left and right to steer' : 'Lean or step sideways to steer', 2200); }
+  if (next && !next.warned && next.s - s < me.v * (1.5 + lag)) { next.warned = true; call('Duck!', 1100); note(392, 0.15); note(392, 0.15, 0.2); }
+  const fork = course.forks.find(f => f.s > s);
+  if (fork && !fork.warned && fork.s - s < 40) { fork.warned = true; call(fork.gold < 0 ? '← Presents or speed →' : '← Speed or presents →', 1900); }
 }
 
 const tracked = now => input !== 'camera' || (tracker.visible(now) && tracker.zero);
@@ -512,27 +499,18 @@ function playStep(dt, now) {
   if (round.ready > 0) {
     round.ready -= dt;
     const n = Math.ceil(round.ready);
-    if (n < round.beep) { round.beep = n; call(n > 0 ? n : 'Fight!', 800); note(n > 0 ? 440 : 880, 0.2); }
+    if (n < round.beep) { round.beep = n; call(n > 0 ? n : 'Go!', 800); note(n > 0 ? 440 : 880, 0.2); }
     return;
   }
-  watchThrows(now);
-  if (round.lesson) {
-    round.since += dt;
-    const next = round.since > 14 || (round.lesson === 1 ? round.ran > 2.5 : round.lesson === 2 ? round.turned > 0.7 : round.thrown > 0);
-    if (next) {
-      round.lesson = (round.lesson + 1) % 4; round.since = 0; note(784, 0.2);
-      if (!round.lesson) { taught = true; call('Now find the snowmen!', 1600); }
-    } else {
-      call(input === 'touch' ? ['', 'Push up on the left to run', 'Slide left or right to turn', 'Tap the right side to throw'][round.lesson]
-        : ['', 'Run in place to move', 'Turn your shoulders to steer', 'Raise a hand and throw'][round.lesson], 300);
-    }
-    moveBalls(dt);
-    return;
-  }
-  round.left -= dt;
-  $('clock').textContent = Math.max(0, Math.ceil(round.left));
+  watchThrows();
+  round.time += dt;
+  $('clock').textContent = Math.floor(round.time);
+  $('done').style.width = `${clamp(me.s / LENGTH, 0, 1) * 100}%`;
+  hints();
+  if (me.s < LENGTH) meet();
   moveBalls(dt);
-  if (round.left <= 0 && !balls.length) endRound();
+  if (me.s > LENGTH && !round.home) { round.home = round.time; points(Math.max(0, Math.round((130 - round.time) / 2))); call('Finish!', 1800); [523, 659, 784, 1047].forEach((f, i) => note(f, 0.4, i * 0.12)); }
+  if (round.home && round.time > round.home + 2.4) endRound();
 }
 
 function resultsStep(dt, now) {
@@ -554,10 +532,8 @@ function step(now) {
   else if (phase === 'play') playStep(dt, now);
   else if (phase === 'results') resultsStep(dt, now);
   $('tools').hidden = !(input === 'camera' && (phase === 'play' || phase === 'setup') && now < toolsUntil);
-  walk(dt);
+  ride(dt);
   moveFoes(dt, now);
-  movePresents(now);
-  if (phase === 'play') drawMap();
   drawHands();
   street.update(dt, now / 1000);
   street.look(eye);
@@ -592,17 +568,16 @@ const point = e => {
 };
 // Tapping the picture brings up the tuning buttons for a few seconds; the TV stays clear otherwise.
 addEventListener('pointerdown', e => { if (!e.target.closest('button')) toolsUntil = performance.now() + 6000; });
-// Playing with fingers: the left side of the screen is a stick, the right side throws.
-let stickId = null, sx0 = 0, sy0 = 0;
+// Playing with fingers: hold the lower part and slide to steer, all the way down to duck. Tap higher up to throw.
+let stickId = null;
+const slide = e => { stick.x = clamp((e.clientX / innerWidth - 0.5) * 2.6, -1, 1); stick.duck = e.clientY > innerHeight * 0.9; };
 $('view').addEventListener('pointerdown', e => {
-  if (input === 'touch' && e.clientX < innerWidth * 0.45) { stickId = e.pointerId; sx0 = e.clientX; sy0 = e.clientY; Object.assign(stick, { on: true, x: 0, y: 0 }); return; }
+  if (input === 'touch' && e.clientY > innerHeight * 0.5 && stickId === null) { stickId = e.pointerId; stick.on = true; slide(e); return; }
   point(e);
   if (input === 'touch' && phase === 'play' && round.ready <= 0) throwMine(hands[1]);
 });
-$('view').addEventListener('pointermove', e => {
-  if (e.pointerId === stickId) { stick.x = clamp((e.clientX - sx0) / 60, -1, 1); stick.y = clamp((e.clientY - sy0) / 60, -1, 1); } else point(e);
-});
-for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { if (e.pointerId === stickId) { stickId = null; stick.on = false; } });
+$('view').addEventListener('pointermove', e => { if (e.pointerId === stickId) slide(e); else point(e); });
+for (const end of ['pointerup', 'pointercancel']) addEventListener(end, e => { if (e.pointerId === stickId) { stickId = null; stick.on = stick.duck = false; } });
 addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Space' && input === 'touch' && phase === 'play' && round.ready <= 0) { e.preventDefault(); finger.t = performance.now(); throwMine(hands[1]); }
@@ -622,4 +597,4 @@ tracker.video.addEventListener('playing', () => {
 });
 
 // For checking the game from the browser console.
-window.snowball = { tracker, eye, hands, street, step, setLag, foes, me, steer, presents, throwMine, bearing, get round() { return round; }, get phase() { return phase; }, get balls() { return balls; } };
+window.snowball = { tracker, eye, hands, street, step, setLag, foes, me, body, course, throwMine, get round() { return round; }, get phase() { return phase; }, get balls() { return balls; } };

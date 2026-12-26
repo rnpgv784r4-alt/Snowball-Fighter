@@ -54,6 +54,9 @@ export class Tracker {
     this.mode = 'GPU';
   }
 
+  get width() { return this.video.videoWidth; }
+  get height() { return this.video.videoHeight; }
+
   async openCamera() {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -124,7 +127,7 @@ export class Tracker {
   }
 
   read(m, now) {
-    const W = this.video.videoWidth, H = this.video.videoHeight;
+    const W = this.width, H = this.height;
     const sure = i => m[i].visibility ?? 1;
     if (sure(0) < 0.5 || sure(11) < 0.5 || sure(12) < 0.5) return;
     const dt = Math.min(0.2, Math.max(0.008, (now - this.lastTime) / 1000));

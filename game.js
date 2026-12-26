@@ -1,16 +1,19 @@
-import { Street, THREE, SNOWMAN_Z, HAND_Z } from './scene.js';
-import { Tracker } from './tracker.js';
+import { Street, THREE, SNOWMAN_Z, HAND_Z } from './scene.js?v=3';
+import { Tracker } from './tracker.js?v=3';
 
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ROUND = 60, STAND = 2.6, EYE = 1.5;     // seconds; metres from the glass; eye height
 const SWAT_REACH = 0.32, SWAT_DEPTH = 1.1;    // forgiving on purpose: fast hands blur
 const DELAYS = [0, 100, 180, 260, 340];       // ms the TV picture may lag behind the phone
-const HEAD_R = 0.25, CHEST_R = 0.27;
+const HEAD_R = 0.3, CHEST_R = 0.32;
+// A step in the room moves you further in the street, so the change of view is easy to notice.
+const SHIFT_X = 1.9, SHIFT_Y = 1.4, SHIFT_Z = 1.4;
 
 const street = new Street($('view'));
 const tracker = new Tracker($('video'));
 const eye = { x: 0, y: EYE, z: STAND };
+const moved = { x: 0, y: 0 }; // the extra shift, which the whole body shares
 const chest = { x: 0, y: EYE - 0.38 };
 const hands = [0, 1].map(() => ({ x: 0, y: 0, px: 0, py: 0, vx: 0, vy: 0, on: false }));
 const finger = { x: 0.35, y: 1.2, vx: 0, vy: 0, t: 0, down: false };
@@ -50,7 +53,7 @@ function note(freq, length, at = 0) {
 // ---------- screens ----------
 function show(name) {
   phase = name;
-  for (const id of ['intro', 'pick', 'mirror', 'place', 'loading', 'setup', 'problem', 'results']) $(id).hidden = id !== name;
+  for (const id of ['intro', 'install', 'pick', 'mirror', 'place', 'loading', 'setup', 'problem', 'results']) $(id).hidden = id !== name;
   $('hud').hidden = name !== 'play';
   $('cam').classList.toggle('away', name !== 'setup');
   toolsUntil = 0;
@@ -182,16 +185,18 @@ function follow(dt, now) {
     if (!z) return;
     const seen = tracker.visible(now);
     if (seen) {
-      tx = tracker.head.x - z.x; ty = EYE + tracker.head.y - z.y;
-      tz = STAND * z.scale / tracker.scale;
-      chest.x = tracker.chest.x - z.x; chest.y = EYE + tracker.chest.y - z.y;
+      moved.x = (tracker.head.x - z.x) * (SHIFT_X - 1);
+      moved.y = (tracker.head.y - z.y) * (SHIFT_Y - 1);
+      tx = tracker.head.x - z.x + moved.x; ty = EYE + tracker.head.y - z.y + moved.y;
+      tz = STAND + (STAND * z.scale / tracker.scale - STAND) * SHIFT_Z;
+      chest.x = tracker.chest.x - z.x + moved.x; chest.y = EYE + tracker.chest.y - z.y + moved.y;
     } else { tx = eye.x; ty = eye.y; tz = eye.z; }
     hands.forEach((h, i) => {
       const s = tracker.hands[i];
       h.on = seen && now - s.seen < 300;
       // Look slightly ahead to hide some of the camera's delay, and a little of the TV's.
       const ahead = 0.035 + Math.min(0.06, lag * 0.3);
-      const gx = s.p.x - z.x + s.vx * ahead, gy = EYE + s.p.y - z.y + s.vy * ahead;
+      const gx = s.p.x - z.x + moved.x + s.vx * ahead, gy = EYE + s.p.y - z.y + moved.y + s.vy * ahead;
       h.px = h.x; h.py = h.y;
       const k = 1 - Math.exp(-dt * 38);
       h.x += (gx - h.x) * k; h.y += (gy - h.y) * k;
@@ -223,11 +228,11 @@ function drawHands() {
 }
 
 function setupStep(dt, now) {
-  const c = $('dots'), v = tracker.video;
-  if (v.videoWidth && c.width !== v.videoWidth) c.width = v.videoWidth;
-  if (v.videoHeight && c.height !== v.videoHeight) c.height = v.videoHeight;
+  const c = $('dots');
+  if (tracker.width && c.width !== tracker.width) c.width = tracker.width;
+  if (tracker.height && c.height !== tracker.height) c.height = tracker.height;
   const g = c.getContext('2d');
-  g.clearRect(0, 0, c.width, c.height);
+  if (tracker.width) g.drawImage(tracker.video, 0, 0, c.width, c.height);
   const seen = tracker.visible(now), both = tracker.handsVisible(now) === 2;
   if (seen && tracker.marks) {
     for (const [list, color, r] of [[[0, 11, 12, 13, 14], '#ffd27a', 7], [[19, 20], '#ff5a66', 15]]) {
@@ -240,8 +245,8 @@ function setupStep(dt, now) {
     }
   }
   // Shoulders wider than 45% of the picture means too close to swing.
-  const close = seen && tracker.scale * 0.36 > v.videoWidth * 0.45;
-  const far = seen && tracker.scale * 0.36 < v.videoWidth * 0.05;
+  const close = seen && tracker.scale * 0.36 > tracker.width * 0.45;
+  const far = seen && tracker.scale * 0.36 < tracker.width * 0.05;
   const good = seen && both && !close && !far;
   held = good ? held + dt : Math.max(0, held - dt * 2);
   $('setuptext').textContent = !seen ? 'Step back until I can see you' : close ? 'A little further back' : far ? 'Come a little closer' : !both ? 'Hold up both hands' : 'Got you. Hold still';
@@ -375,6 +380,14 @@ function moveMan(dt, now) {
 
 const tracked = now => input !== 'camera' || (tracker.visible(now) && tracker.zero);
 
+// The page cannot turn itself when rotation lock is on, so it waits for the phone to be turned.
+const handheld = matchMedia('(pointer: coarse)').matches;
+function needsTurn() {
+  const on = handheld && innerHeight > innerWidth && (phase === 'place' || (input === 'camera' && ['loading', 'setup', 'play', 'results'].includes(phase)));
+  $('turn').hidden = !on;
+  return on;
+}
+
 function playStep(dt, now) {
   if (input === 'camera') {
     if (!tracker.zero) { show('setup'); return; } // the phone was turned: centre again
@@ -407,7 +420,8 @@ function step(now) {
   last = now;
   if (slow > 30 && street.ratio > 1.25 && phase === 'play') { street.ratio = 1.25; street.resize(); }
   follow(dt, now);
-  if (phase === 'setup') setupStep(dt, now);
+  if (needsTurn()) held = 0;
+  else if (phase === 'setup') setupStep(dt, now);
   else if (phase === 'play') playStep(dt, now);
   else if (phase === 'results') resultsStep(dt, now);
   $('tools').hidden = !(input === 'camera' && (phase === 'play' || phase === 'setup') && now < toolsUntil);
@@ -419,7 +433,12 @@ function step(now) {
 }
 (function loop() { requestAnimationFrame(loop); step(performance.now()); })();
 
-$('start').onclick = () => { unlockSound(); device ? showMirror() : show('pick'); };
+// Opened from its Home Screen icon there is no address bar, so only a browser tab needs that step.
+const isApp = navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+const toTv = () => (device ? showMirror() : show('pick'));
+$('start').onclick = () => { unlockSound(); !isApp && 'standalone' in navigator ? show('install') : toTv(); };
+$('skip').onclick = toTv;
+$('installback').onclick = () => show('intro');
 $('go').onclick = () => startCamera(true);
 $('startphone').onclick = () => startCamera(false);
 $('retry').onclick = () => startCamera(tv);

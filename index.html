@@ -2,9 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Snowball window test</title>
+<title>Snowball Fighter</title>
 <meta name="claude:search" content="A small motion-tracked snowball fight for iPhone. The screen is a window onto a snowy street at dusk: the front camera follows your head so the view shifts as you move, and your hands become red mittens. Lean to dodge the snowman's throws and swat snowballs back at him in a 60 second round.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d2b53">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Snowball Fighter">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&family=Titan+One&display=swap">
 <style>
 :root{color-scheme:dark;--ink:#fff8ec;--night:#1d2b53;--red:#d8343f}
@@ -12,7 +20,7 @@
 html,body{margin:0;height:100%;overflow:hidden;background:var(--night);color:var(--ink);font:600 17px/1.45 Nunito,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%}
 #view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 [hidden]{display:none!important}
-h1,.big,#score,#clock{font-family:"Titan One",Nunito,system-ui,sans-serif;font-weight:400;line-height:1.05;margin:0}
+h1,.big,#score,#clock,#call{font-family:"Titan One",Nunito,system-ui,sans-serif;font-weight:400;line-height:1.05;margin:0}
 .panel{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;overflow-y:auto;-webkit-overflow-scrolling:touch;
   padding:20px calc(24px + env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
   background:linear-gradient(to top,rgba(17,25,58,.94) 20%,rgba(17,25,58,.55) 62%,transparent)}
@@ -43,18 +51,26 @@ button:disabled{opacity:.6}
 #tools{position:fixed;right:calc(14px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
 #tools button{min-height:44px;padding:0 16px;font-size:14px;background:rgba(17,25,58,.6)}
 /* Watched on a TV from across the room: bigger words, clear of the screen edges. */
-.tv #hud{inset:2% 3%}
+/* A TV is narrower than a phone held sideways, and its zoom setting trims the ends to fill the
+   screen, so words stay inside the middle 16:9 part. */
+.tv{--side:max(3vw,calc((100vw - 100vh*16/9)/2 + 2vw))}
+.tv #hud{inset:4vh var(--side)}
+.tv #score{left:0}.tv #clock{right:0}
+.tv #setup,.tv #results,.tv #loading{padding-left:var(--side);padding-right:var(--side);padding-bottom:7vh}
+.tv #cam:not(.away){right:var(--side);top:6vh}
 .tv #score,.tv #clock{font-size:clamp(44px,17vmin,110px)}
 .tv #call{font-size:clamp(48px,20vmin,150px)}
 .tv #setuptext,.tv #rtitle{font-size:clamp(38px,14vmin,96px)!important}
 .tv #setupsub,.tv #rtext,.tv #again{font-size:clamp(20px,6.4vmin,40px)!important;max-width:none;line-height:1.25}
 .tv #rstats{max-width:none}
-.tv #cam:not(.away){width:min(46vw,68vmin)}
+.tv #cam:not(.away){width:min(46vw,64vmin)}
 #cam{position:fixed;right:calc(18px + env(safe-area-inset-right));top:calc(18px + env(safe-area-inset-top));width:min(44vw,300px);border-radius:14px;overflow:hidden;background:#11193a;box-shadow:0 0 0 4px #fff8ec}
-#cam video,#cam canvas{display:block;width:100%;transform:scaleX(-1)}
-#cam canvas{position:absolute;inset:0;height:100%}
+#cam canvas{display:block;width:100%;transform:scaleX(-1);position:relative}
+#cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.01}
 /* Stays rendered while playing: a camera video with display:none can stall on iOS. */
 #cam.away{width:2px;height:2px;opacity:.01;box-shadow:none;right:0;top:0}
+#turn{z-index:5;background:#1d2b53;justify-content:center}
+#turn>:first-child{margin-top:auto}#turn>:last-child{margin-bottom:auto}
 #bar{height:10px;border-radius:5px;background:rgba(255,255,255,.2);overflow:hidden;max-width:420px}
 #bar i{display:block;height:100%;width:0;background:#ffd27a}
 </style>
@@ -70,10 +86,20 @@ button:disabled{opacity:.6}
 <div id="cam" class="away"><video id="video" playsinline muted autoplay></video><canvas id="dots"></canvas></div>
 
 <section class="panel" id="intro">
-  <h1>Snowball window</h1>
+  <h1>Snowball Fighter</h1>
   <p>Lean or duck out of the way, or swat the snowballs back at the snowman. Your iPhone's camera follows your head and hands.</p>
   <div class="row"><button id="start">Play on the TV</button><button id="startphone" class="quiet">Play on this phone</button><button id="touch" class="quiet">Try with a finger</button></div>
   <p class="small">Your video is processed on this phone. It is never recorded or sent anywhere.</p>
+</section>
+
+<section class="panel guide" id="install" hidden>
+  <h1>First, make it fill the screen</h1>
+  <ol>
+    <li>In Safari, tap <b>Share</b> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M8 9H5.5v11.5h13V9H16M12 15V3M8.5 6 12 2.8 15.5 6"/></svg>. If you don't see it, tap the <b>&bull;&bull;&bull;</b> button first.</li>
+    <li>Scroll down and tap <b>Add to Home Screen</b>. If you see <b>Open as Web App</b>, leave it on. Then tap <b>Add</b>.</li>
+    <li>Open <b>Snowball Fighter</b> from your Home Screen. The address bar will be gone.</li>
+  </ol>
+  <div class="row"><button id="skip" class="quiet">Carry on in Safari</button><button id="installback" class="quiet">Back</button></div>
 </section>
 
 <section class="panel guide" id="pick" hidden>
@@ -92,10 +118,10 @@ button:disabled{opacity:.6}
 <section class="panel guide" id="place" hidden>
   <h1>Now set up the phone</h1>
   <ol>
-    <li>Turn the phone sideways. If the picture doesn't turn, switch off Portrait Orientation Lock in Control Center.</li>
     <li>Prop it up just under the TV, with its screen facing you.</li>
     <li>Tap <b>Start camera</b>, then stand 6 to 8 feet back in a bright room and watch the TV.</li>
   </ol>
+  <p class="small">Black bars above and below on the TV? Its picture size or zoom setting may fill them. The score and timer stay clear of the sides.</p>
   <div class="row"><button id="go">Start camera</button><button id="placeback" class="quiet">Back</button></div>
 </section>
 
@@ -123,7 +149,13 @@ button:disabled{opacity:.6}
   <div class="row"><button id="replay">Play again</button></div>
 </section>
 
+<section class="panel guide" id="turn" hidden>
+  <h1>Turn your phone sideways</h1>
+  <p>The street fills much more of the TV that way.</p>
+  <p id="lock">Nothing happened? Open Control Center and tap the <b>padlock with an arrow around it</b>, so rotation lock is off. Then turn the phone again.</p>
+</section>
+
 <div id="tools" hidden><button id="delay"></button><button id="recenter">Recenter</button><button id="engine">Switch tracking mode</button></div>
-<script type="module" src="game.js?v=2"></script>
+<script type="module" src="game.js?v=3"></script>
 </body>
 </html>

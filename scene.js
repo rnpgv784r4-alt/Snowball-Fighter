@@ -8,7 +8,7 @@ export const HAND_Z = 0.2;
 
 const lam = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
 const flat = (color, extra) => new THREE.MeshBasicMaterial({ color, ...extra });
-const SNOW = lam(0xf3f6ff), WARM = flat(0xffcf73), WOOD = lam(0x6b4433), DARK = lam(0x232842);
+const SNOW = lam(0xf3f6ff), WARM = flat(0xffcf73), WOOD = lam(0x6b4433), DARK = lam(0x232842), ICE = lam(0xd8ecff, { emissive: 0x3a4a70 });
 
 function add(parent, geo, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(geo, mat);
@@ -183,7 +183,7 @@ export class Street {
     const hues = [0x7d93c9, 0xd98a76, 0xe3b773, 0x6f9c9e, 0xb87a96, 0x8f86c4, 0xd9a07a, 0x7596b8];
     [[-7.6, -7.5], [7.7, -9], [-7.8, -15], [7.8, -16.5], [-8, -23], [8, -24.5], [-8.2, -31], [8.2, -33]]
       .forEach(([x, z], i) => s.add(house(x, z, 5.4, i % 3 === 1 ? 2.7 : 4.1, hues[i])));
-    [[-4.4, -11.2, 1.05, 1], [4.6, -12.7, 0.9], [-4.6, -19, 1], [4.7, -20.6, 1.15, 1], [-4.8, -27, 1.1], [4.9, -28.6, 1], [-3.9, -4.4, 0.6], [4.3, -5.2, 0.72, 1]]
+    [[-4.4, -11.2, 1.05, 1], [4.6, -12.7, 0.9], [-4.6, -19, 1], [4.7, -20.6, 1.15, 1], [-4.8, -27, 1.1], [4.9, -28.6, 1], [-3.9, -4.4, 0.6], [4.3, -5.2, 0.72, 1], [-3.05, -2.7, 0.78, 1], [3.15, -3.1, 0.7]]
       .forEach(a => s.add(tree(...a)));
     // The end of the street: hills and a little church.
     for (const [x, r] of [[-22, 17], [2, 14], [24, 18]]) add(s, ball(r, 28), lam(0x9da9da), x, -r * 0.55, -58);
@@ -288,12 +288,18 @@ export class Street {
     // The window's own frame has depth, so its inner sides show and hide as the player moves.
     this.frame.children.forEach(c => c.geometry.dispose());
     this.frame.clear();
-    const d = 0.3, t = 0.5, W = this.winW, H = this.winH, y = this.winY, wood = lam(0x9b5a42), light = lam(0xb87052);
+    const d = 0.16, t = 0.5, W = this.winW, H = this.winH, y = this.winY, wood = lam(0x9b5a42), light = lam(0xb87052);
     for (const s of [-1, 1]) add(this.frame, box(t, H + 1, d), wood, s * (W / 2 + t / 2 - 0.012), y, -d / 2);
     add(this.frame, box(W + 1, t, d), wood, 0, y + H / 2 + t / 2 - 0.012, -d / 2);
     add(this.frame, box(W + 1, t, d), light, 0, y - H / 2 - t / 2 + 0.012, -d / 2);
+    // Icicles just behind the glass slide against the street as you move.
+    for (let i = 0; i < 26; i++) {
+      const len = 0.05 + 0.11 * Math.abs(Math.sin(i * 2.7)), ice = add(this.frame, new THREE.ConeGeometry(0.016, len, 6), ICE, (i / 25 - 0.5) * W * 1.1, y + H / 2 - 0.012 - len / 2, -0.3);
+      ice.rotation.x = Math.PI;
+    }
+    add(this.frame, box(W * 1.2, 0.05, 0.12), SNOW, 0, y + H / 2, -0.3);
     for (let i = 0; i < 7; i++) {
-      add(this.frame, ball(1, 14), SNOW, (i / 6 - 0.5) * W, y - H / 2 + 0.012, -0.22).scale.set(W / 9, 0.035 + 0.02 * Math.sin(i * 5), 0.1);
+      add(this.frame, ball(1, 14), SNOW, (i / 6 - 0.5) * W, y - H / 2 + 0.012, -0.1).scale.set(W / 9, 0.035 + 0.02 * Math.sin(i * 5), 0.07);
     }
   }
 
